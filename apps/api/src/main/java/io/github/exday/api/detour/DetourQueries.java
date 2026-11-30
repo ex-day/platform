@@ -130,7 +130,9 @@ public class DetourQueries {
                                 ELSE ST_PointOnSurface(p.geom::geometry) END, 6) AS position
           FROM best b
           JOIN place p ON p.id = b.place_id
-          JOIN place sp ON sp.id = b.station_place_id
+          -- 寄り道先の駅は、1つの駅にまとめた駅（DB V7）なら主の駅の場所で見せる。歩きは物理的な駅の場所から測ったもの
+          LEFT JOIN reach.build_station_group g ON g.build_id = :buildId AND g.place_id = b.station_place_id
+          JOIN place sp ON sp.id = coalesce(g.main_place_id, b.station_place_id)
          WHERE b.stay >= :minStay
            AND p.status = 'ACTIVE'
            AND NOT EXISTS (SELECT 1 FROM place_kind k WHERE k.place_id = p.id AND k.kind = '駅')

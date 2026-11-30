@@ -12,6 +12,9 @@ import org.springframework.stereotype.Repository;
  * <p>駅は、ACTIVE で種類が「駅」の場所（1つの駅の場所は乗換できる駅のまとまり1つ）のうち、使っている到達圏のデータ
  * （ACTIVE の版）のグラフに点を持つもの（取り込んだ範囲の外の駅を候補に出さない。版がなければ候補は空。#163）。路線は計算の中の駅
  * （{@code reach.station}・{@code reach.line}。DB V3）から読む。場所は公開状態を持たないので表から読む。
+ *
+ * <p>同じ名前で駅の場所が分かれている駅（東京の京葉線 等）は、使っている版で1つの駅にまとめる（{@code reach.build_station_group}。
+ * DB V7、#163）。候補には主の駅の場所だけを出し、路線はまとまり全部を出す。
  */
 @Repository
 public class StationQueries {
@@ -32,6 +35,9 @@ public class StationQueries {
                          JOIN reach.station_node sn ON sn.station_id = st.id
                          JOIN reach.build b ON b.id = sn.build_id AND b.status = 'ACTIVE'
                         WHERE st.place_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM reach.build_station_group g
+                             JOIN reach.build b ON b.id = g.build_id AND b.status = 'ACTIVE'
+                            WHERE g.place_id = p.id)
            AND p.name LIKE :contains ESCAPE '\\'
          ORDER BY tier, char_length(regexp_replace(p.name, '駅$', '')), p.name COLLATE "C", p.public_id COLLATE "C"
          LIMIT :limit
@@ -49,6 +55,9 @@ public class StationQueries {
                          JOIN reach.station_node sn ON sn.station_id = st.id
                          JOIN reach.build b ON b.id = sn.build_id AND b.status = 'ACTIVE'
                         WHERE st.place_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM reach.build_station_group g
+                             JOIN reach.build b ON b.id = g.build_id AND b.status = 'ACTIVE'
+                            WHERE g.place_id = s.id)
          ORDER BY (s.id = t.id) DESC, distance_meters, s.public_id COLLATE "C"
          LIMIT :limit
         """;
@@ -68,6 +77,9 @@ public class StationQueries {
                          JOIN reach.station_node sn ON sn.station_id = st.id
                          JOIN reach.build b ON b.id = sn.build_id AND b.status = 'ACTIVE'
                         WHERE st.place_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM reach.build_station_group g
+                             JOIN reach.build b ON b.id = g.build_id AND b.status = 'ACTIVE'
+                            WHERE g.place_id = s.id)
          ORDER BY distance_meters, s.public_id COLLATE "C"
          LIMIT :limit
         """;
@@ -77,11 +89,12 @@ public class StationQueries {
     // N02 の路線のうち、版で置き換えた路線（reach.build_replaced_line）は、その駅に乗車の辺が残っているときだけ出す
     // （系統と同じ線路が二重に出ないように。F06「データの形」9、#170）。
     // 事業者・路線は一般的な呼び名で見せる（DB V5 の呼び名の表。無ければ N02 の名前）。見せる名前の順。
-    // 同じ呼び名になるもの（横浜市の1号線と3号線 → ブルーライン 等）は1つにまとめる
+    // 同じ呼び名になるもの（横浜市の1号線と3号線 → ブルーライン 等）は1つにまとめる。
+    // 1つの駅にまとめた駅の場所（DB V7）の路線は、主の駅の場所の路線としても出す（主でない駅の場所を直接聞かれたときは、
+    // その駅の場所の路線だけ）
     private static final String LINES = """
-        SELECT x.place_id, x.operator, x.name
-          FROM (
-            SELECT s.place_id,
+        WITH y AS (
+            SELECT s.place_id, g.main_place_id,
                    coalesce(od.display_name, sl.operator) AS operator,
                    coalesce(st.display_name, bs.name) AS name
               FROM reach.build_service_stop st
@@ -90,16 +103,19 @@ public class StationQueries {
               JOIN reach.station s ON s.id = st.station_id
               JOIN reach.line sl ON sl.id = s.line_id
               LEFT JOIN reach.operator_display od ON od.operator = sl.operator
-             WHERE s.place_id IN (:placeIds)
+              LEFT JOIN reach.build_station_group g ON g.build_id = b.id AND g.place_id = s.place_id
+             WHERE s.place_id IN (:placeIds) OR g.main_place_id IN (:placeIds)
             UNION
-            SELECT s.place_id,
+            SELECT s.place_id, g.main_place_id,
                    coalesce(od.display_name, l.operator) AS operator,
                    coalesce(ld.display_name, l.name) AS name
               FROM reach.station s
               JOIN reach.line l ON l.id = s.line_id
               LEFT JOIN reach.operator_display od ON od.operator = l.operator
               LEFT JOIN reach.line_display ld ON ld.operator = l.operator AND ld.name = l.name
-             WHERE s.place_id IN (:placeIds)
+              LEFT JOIN reach.build_station_group g ON g.place_id = s.place_id
+                    AND g.build_id = (SELECT b.id FROM reach.build b WHERE b.status = 'ACTIVE')
+             WHERE (s.place_id IN (:placeIds) OR g.main_place_id IN (:placeIds))
                AND NOT EXISTS (
                    SELECT 1 FROM reach.build_replaced_line r JOIN reach.build b ON b.id = r.build_id AND b.status = 'ACTIVE'
                     WHERE r.line_id = s.line_id
@@ -108,7 +124,11 @@ public class StationQueries {
                             JOIN reach.edge e ON e.build_id = sn.build_id AND e.kind = 'RIDE' AND e.line_id = s.line_id
                                              AND (e.source = sn.node_id OR e.target = sn.node_id)
                            WHERE sn.build_id = r.build_id AND sn.station_id = s.id))
-          ) x
+        )
+        SELECT x.place_id, x.operator, x.name
+          FROM (SELECT y.place_id, y.operator, y.name FROM y WHERE y.place_id IN (:placeIds)
+                UNION
+                SELECT y.main_place_id, y.operator, y.name FROM y WHERE y.main_place_id IN (:placeIds)) x
          ORDER BY x.place_id, x.operator COLLATE "C", x.name COLLATE "C"
         """;
 

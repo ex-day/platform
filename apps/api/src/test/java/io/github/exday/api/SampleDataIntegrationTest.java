@@ -118,6 +118,11 @@ class SampleDataIntegrationTest {
         runCheck("check/v6_checks.sql");
     }
 
+    @Test
+    void 一つの駅にまとめる駅の確認が通る() throws Exception {
+        runCheck("check/v7_checks.sql");
+    }
+
     /** リポジトリの tools/reach/。版を作る SQL（build_service.sql）を、小さなグラフで流して確かめる（PR #173 のレビュー）。 */
     private static final Path REACH_DIR = DB_DIR.resolveSibling("tools").resolve("reach");
 
@@ -157,6 +162,29 @@ class SampleDataIntegrationTest {
 
     // 1つの接続で、ファイルをつないで流す（一時の表を引き継ぐ）。最初のファイルが BEGIN し、最後が ROLLBACK する
     // （失敗したときは接続を閉じてロールバックする）
+    @Test
+    void 駅をまとめるSQLが主を選び駅の場所どうしに乗換の辺を足す() throws Exception {
+        runScripts(REACH_DIR.resolve("tests/service_graph.sql"), REACH_DIR.resolve("tests/station_group_case.sql"),
+                REACH_DIR.resolve("tests/station_group_case_ok.sql"), REACH_DIR.resolve("sql/build_station_group.sql"),
+                REACH_DIR.resolve("tests/station_group_case_ok_assert.sql"));
+    }
+
+    @Test
+    void 同じ名前の駅の場所が一つしかない駅をまとめようとすると失敗する() {
+        assertThatThrownBy(() -> runScripts(REACH_DIR.resolve("tests/service_graph.sql"),
+                REACH_DIR.resolve("tests/station_group_case.sql"), REACH_DIR.resolve("tests/station_group_case_single.sql"),
+                REACH_DIR.resolve("sql/build_station_group.sql")))
+            .hasMessageContaining("同じ名前の駅の場所が2つ以上ない");
+    }
+
+    @Test
+    void 主から1km離れた駅の場所をまとめようとすると失敗する() {
+        assertThatThrownBy(() -> runScripts(REACH_DIR.resolve("tests/service_graph.sql"),
+                REACH_DIR.resolve("tests/station_group_case.sql"), REACH_DIR.resolve("tests/station_group_case_far.sql"),
+                REACH_DIR.resolve("sql/build_station_group.sql")))
+            .hasMessageContaining("1 km より離れた");
+    }
+
     private static void runScripts(Path... paths) throws Exception {
         var script = new StringBuilder();
         for (Path path : paths) {

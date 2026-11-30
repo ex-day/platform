@@ -83,6 +83,19 @@ docker compose exec -T db psql -U exday exday -v ON_ERROR_STOP=1 < db/check/v6_c
 
 系統を版に足す計算（停車駅の探し方・線路のたどり方・置き換えの確かめ）は `tools/reach/sql/build_service.sql` にあり、`tools/reach/tests/` の小さなグラフで確かめる（`SampleDataIntegrationTest`。`tools/reach/README.md`「探索用の路線」）。
 
+## v7_checks.sql
+
+DB V7（1つの駅にまとめる駅。F06「データの形」1、#163）を確かめる。流し方は v3_checks.sql と同じ。
+
+```bash
+docker compose exec -T db psql -U exday exday -v ON_ERROR_STOP=1 < db/check/v7_checks.sql
+```
+
+1. まとまりの行（主でない駅の場所と主の駅の場所）を足せる。主と同じ駅の場所にはできない。版の中で、同じ駅の場所は1つのまとまりだけ。ない版にはできない
+2. 版を消すと、その版のまとまりも消える
+
+まとまりを作る計算（主の選び方・乗換の辺）は `tools/reach/sql/build_station_group.sql` にあり、`tools/reach/tests/` の小さなグラフで確かめる（`SampleDataIntegrationTest`）。
+
 ## 同時の更新（2つの接続で確かめる）
 
 ### 企画そのものの会話を2人が同時に作る

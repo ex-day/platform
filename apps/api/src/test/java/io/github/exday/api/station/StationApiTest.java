@@ -140,6 +140,48 @@ class StationApiTest extends DbApiTestSupport {
     }
 
     @Test
+    void 一つの駅にまとめた駅は主の駅だけを出し_路線はまとまり全部を出す() {
+        // 桜木町と同じ名前の駅の場所をもう1つ作り（テスト線の駅）、使っている版で桜木町にまとめる（DB V7、#163）
+        long member = jdbc.sql("""
+                INSERT INTO place (public_id, name, spatial_type, geom, origin)
+                VALUES ('tststation03', '桜木町駅', 'POINT', ST_SetSRID(ST_MakePoint(139.632, 35.452), 4326)::geography, 'OPERATOR')
+                RETURNING id
+                """).query(Long.class).single();
+        jdbc.sql("INSERT INTO place_kind (place_id, kind) VALUES (:id, '駅')").param("id", member).update();
+        long line = jdbc.sql("""
+                INSERT INTO reach.line (operator, name, service_type, speed_kmh) VALUES ('テスト鉄道', 'テスト線', 'conventional', 40)
+                RETURNING id
+                """).query(Long.class).single();
+        long station = jdbc.sql("""
+                INSERT INTO reach.station (place_id, line_id, name, geom)
+                SELECT :place, :line, '桜木町', geom FROM place WHERE id = :place RETURNING id
+                """).param("place", member).param("line", line).query(Long.class).single();
+        jdbc.sql("""
+                WITH b AS (SELECT id FROM reach.build WHERE status = 'ACTIVE'),
+                     n AS (INSERT INTO reach.node (build_id, line_id, geom)
+                           SELECT b.id, :line, p.geom FROM b, place p WHERE p.id = :place RETURNING id, build_id)
+                INSERT INTO reach.station_node (build_id, station_id, node_id) SELECT n.build_id, :station, n.id FROM n
+                """).param("line", line).param("place", member).param("station", station).update();
+
+        // まとめる前は、同じ名前の駅が2つ出る
+        assertThat(items(searchOk("桜木町"))).extracting(s -> s.get("place"))
+            .contains(Map.of("id", "tststation03", "name", "桜木町駅"));
+
+        jdbc.sql("""
+                INSERT INTO reach.build_station_group (build_id, place_id, main_place_id)
+                SELECT b.id, :member, p.id FROM reach.build b, place p WHERE b.status = 'ACTIVE' AND p.public_id = :main
+                """).param("member", member).param("main", sid("place:sakuragicho")).update();
+
+        // まとめたあとは主の桜木町だけが出て、路線にテスト線も入る。まわりの駅にも、主でない駅の場所は出ない
+        assertThat(items(searchOk("桜木町"))).containsExactly(Map.of(
+            "place", ref("place:sakuragicho", "桜木町駅"),
+            "lines", List.of(line("JR東日本", "京浜東北線"), line("JR東日本", "根岸線"), line("テスト鉄道", "テスト線"),
+                line("横浜市営地下鉄", "ブルーライン"))));
+        assertThat(placesOf(items(okJson("/places/" + sid("place:kishamichi") + "/nearby-stations"))))
+            .doesNotContain(Map.of("id", "tststation03", "name", "桜木町駅"));
+    }
+
+    @Test
     void 廃止した駅は出さない() {
         jdbc.sql("UPDATE place SET status = 'ABOLISHED' WHERE public_id = :id").param("id", sid("place:ishikawacho")).update();
         assertThat(items(searchOk("町"))).extracting(s -> s.get("place"))

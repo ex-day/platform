@@ -15,6 +15,8 @@
   （辺かグラフに結び付いた駅の点が0）なら失敗にする
 - 探索用の路線（運行系統）：--services のフォルダ（既定 tools/reach/services）の *.toml を読み、版の鉄道のグラフに足す
   （build_service.sql。F06「データの形」9、#170）。停車駅・線路が見つからない、置き換えると乗れなくなる駅があるときは失敗にする
+- 1つの駅としてまとめる駅：--station-groups のファイル（既定 tools/reach/station_groups.toml）を読み、同じ名前で駅の場所が
+  分かれている駅をまとめ、駅の場所どうしに乗換の辺を足す（build_station_group.sql。F06「データの形」1、#163。DB V7）
 - activate：READY（または前に使っていた RETIRED）の版を ACTIVE にし、それまでの ACTIVE を RETIRED にする（1つのトランザクション）。
   切り戻しは、前の版を activate する
 - OSM の .osm.pbf は、highway の道を切り出したもの（ex-day/poc reach/osmwalk/extract_highway.py）。小さな島を除いた歩きの
@@ -38,6 +40,7 @@ import psycopg
 DSN = os.environ.get("EXDAY_DSN", "postgresql://exday:exday@127.0.0.1:5433/exday")
 SQL_DIR = Path(__file__).resolve().parent / "sql"
 SERVICES_DIR = Path(__file__).resolve().parent / "services"
+STATION_GROUPS = Path(__file__).resolve().parent / "station_groups.toml"
 
 # 計算の決まりの値（F06「設定で持つ値」）。API の exday.detour.* と同じ値にする
 TRANSFER_MINUTES = 10
@@ -283,6 +286,37 @@ def load_services(cur, defs: list) -> int:
     return len(services)
 
 
+def read_station_groups(path: Path) -> list:
+    """1つの駅としてまとめる駅の定義（station_groups.toml）を読んで確かめる（版を作り始める前に。#163）。駅の名前の並びを返す。"""
+    with path.open("rb") as f:
+        doc = tomllib.load(f)
+    if set(doc) - {"group"}:
+        raise ValueError(f"{path.name}：[[group]] だけを書く：{sorted(set(doc) - {'group'})}")
+    names = []
+    for g in doc.get("group", []):
+        if set(g) - {"name", "note"} or not isinstance(g.get("name"), str) or not g["name"]:
+            raise ValueError(f"{path.name}:group：name（駅の名前）と note だけを書く：{g!r}")
+        if g["name"] in names:
+            raise ValueError(f"{path.name}:group：同じ駅を2回書いている：{g['name']}")
+        names.append(g["name"])
+    return names
+
+
+def load_station_groups(cur, names: list) -> None:
+    """読んだまとめる駅を、build_station_group.sql が読む一時の表に入れる（#163）。"""
+    cur.execute("CREATE TEMP TABLE svc_station_group (ord integer PRIMARY KEY, name text NOT NULL)")
+    for ord_, name in enumerate(names, start=1):
+        cur.execute("INSERT INTO svc_station_group VALUES (%s, %s)", (ord_, name))
+
+
+def report_station_group(cur) -> None:
+    """まとめた駅の一覧をログに出す（build_station_group.sql の station_group_report。#163）。"""
+    cur.execute("SELECT name, n_place, max_m, n_edge FROM station_group_report ORDER BY ord")
+    items = [f"{name}（駅の場所 {n_place} 件、主から {max_m:.0f}m まで、乗換の辺 {n_edge} 本）"
+             for name, n_place, max_m, n_edge in cur.fetchall()]
+    log(f"まとめた駅：{len(items)} 件" + ("" if not items else "：" + "、".join(items)))
+
+
 def settings(cur, build_id: int, n02_year: int) -> None:
     for key, value in (("reach.build_id", build_id), ("reach.n02_year", n02_year),
                        ("reach.transfer_minutes", TRANSFER_MINUTES), ("reach.walk_cap_minutes", WALK_CAP_MINUTES),
@@ -317,12 +351,13 @@ def report_walk(cur) -> None:
 
 def build(args) -> None:
     services = read_services(args.services.expanduser())
+    station_groups = read_station_groups(args.station_groups.expanduser())
     sources = {"n02": args.n02.name if args.n02.name != "UTF-8" else args.n02.parent.name,
                "n02_year": args.n02_year, "osm": args.osm.name, "bbox": args.bbox,
                "transfer_minutes": TRANSFER_MINUTES, "walk_cap_minutes": WALK_CAP_MINUTES,
                "walk_meters_per_minute": WALK_METERS_PER_MINUTE, "min_island_nodes": MIN_ISLAND_NODES,
                "snap_meters": SNAP_METERS,
-               "services": sorted(svc["key"] for svc in services[0])}
+               "services": sorted(svc["key"] for svc in services[0]), "station_groups": station_groups}
     with psycopg.connect(DSN) as conn:
         # 場所の変更のトランザクションが終わるのを待ってから版の行を足す（DB V5 の reach.build_lock_key の説明）
         conn.execute("SELECT pg_advisory_xact_lock(reach.build_lock_key())")
@@ -355,6 +390,9 @@ def build(args) -> None:
             n_svc, n_svc_edge, replaced = cur.fetchone()
             log(f"系統：{n_svc} / {n_service} 本、乗車の辺 {n_svc_edge} 本、置き換えた路線 {replaced or 'なし'}")
             report_junction(cur)
+            load_station_groups(cur, station_groups)
+            cur.execute((SQL_DIR / "build_station_group.sql").read_text(encoding="utf-8"))
+            report_station_group(cur)
             load_osm_walk(cur, args.osm.expanduser())
             cur.execute((SQL_DIR / "build_walk.sql").read_text(encoding="utf-8"))
             cur.execute("SELECT count(*), count(DISTINCT place_id) FROM reach.place_walk WHERE build_id = %s", (build_id,))
@@ -400,6 +438,8 @@ def main() -> None:
     b.add_argument("--bbox", type=float, nargs=4, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     b.add_argument("--services", type=Path, default=SERVICES_DIR,
                    help="探索用の路線（運行系統）の定義のフォルダ（*.toml。既定は tools/reach/services）")
+    b.add_argument("--station-groups", type=Path, default=STATION_GROUPS,
+                   help="1つの駅としてまとめる駅の定義（既定は tools/reach/station_groups.toml）")
     b.set_defaults(func=build)
     a = sub.add_parser("activate")
     a.add_argument("--version", required=True)
