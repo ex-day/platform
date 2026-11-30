@@ -15,7 +15,7 @@ operator = "京王電鉄"
 [[service]]
 key = "keio-toei-shinjuku-rapid"
 name = "都営新宿線・京王線直通"
-kind = "快速"
+kind = "各駅停車（京王線内快速）"
 speed_kmh = 38
 name_by_line = true
 lines = [{ operator = "東京都", name = "10号線新宿線" }, "京王線", "相模原線"]
@@ -27,7 +27,7 @@ stops = ["本八幡", "篠崎", "瑞江", "一之江", "船堀", "東大島", "�
 [[service]]
 key = "keio-toei-shinjuku-semi-express"
 name = "都営新宿線・京王線直通"
-kind = "区間急行"
+kind = "各駅停車（京王線内区間急行）"
 speed_kmh = 38
 name_by_line = true
 lines = [{ operator = "東京都", name = "10号線新宿線" }, "京王線", "相模原線"]

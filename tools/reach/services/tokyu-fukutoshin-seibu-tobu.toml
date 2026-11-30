@@ -28,7 +28,7 @@ operator = "東急電鉄"
 [[service]]
 key = "tokyu-fukutoshin-seibu-fliner"
 name = "Fライナー"
-kind = "Fライナー"
+kind = "Fライナー（東急線内特急・副都心線内急行・西武線内快速急行）"
 speed_kmh = 42
 name_by_line = true
 lines = [{ operator = "横浜高速鉄道", name = "みなとみらい21線" }, "東横線", { operator = "東京地下鉄", name = "13号線副都心線" },
@@ -39,7 +39,7 @@ stops = ["元町・中華街", "みなとみらい", "横浜", "菊名", "武蔵
 [[service]]
 key = "tokyu-fukutoshin-tobu-fliner"
 name = "Fライナー"
-kind = "Fライナー"
+kind = "Fライナー（東急線内特急・副都心線内急行・東武線内快速急行）"
 speed_kmh = 42
 name_by_line = true
 lines = [{ operator = "横浜高速鉄道", name = "みなとみらい21線" }, "東横線", { operator = "東京地下鉄", name = "13号線副都心線" },
@@ -65,7 +65,7 @@ stops = ["元町・中華街", "日本大通り", "馬車道", "みなとみら�
 # 東急線内急行の列車（毎時2本）。副都心線内は各駅に止まる
 key = "tokyu-fukutoshin-express"
 name = "東横線・副都心線直通"
-kind = "急行"
+kind = "急行（副都心線内各停）"
 speed_kmh = 36
 name_by_line = true
 lines = [{ operator = "横浜高速鉄道", name = "みなとみらい21線" }, "東横線", { operator = "東京地下鉄", name = "13号線副都心線" },
@@ -78,7 +78,7 @@ stops = ["元町・中華街", "日本大通り", "馬車道", "みなとみら�
 # 相鉄線内各停・東急線内急行の列車（湘南台発着、毎時2本）。相鉄いずみ野線・相鉄本線（二俣川〜西谷）・相鉄新横浜線・東急新横浜線を通る
 key = "sotetsu-tokyu-fukutoshin"
 name = "相鉄線・東急線・副都心線直通"
-kind = "各停"
+kind = "各停（東急線内急行）"
 speed_kmh = 34
 name_by_line = true
 lines = [{ operator = "相模鉄道", name = "相鉄いずみ野線" }, { operator = "相模鉄道", name = "相鉄本線" },

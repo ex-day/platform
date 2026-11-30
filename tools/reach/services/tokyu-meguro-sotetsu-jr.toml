@@ -49,7 +49,7 @@ stops = ["白金高輪", "白金台", "目黒", "不動前", "武蔵小山", "�
 [[service]]
 key = "tokyu-meguro-sotetsu-express"
 name = "目黒線・相鉄線直通"
-kind = "急行"
+kind = "急行（都営三田線・南北線内各駅停車）"
 speed_kmh = 38
 name_by_line = true
 lines = [{ operator = "東京地下鉄", name = "7号線南北線" }, { operator = "東京都", name = "6号線三田線" }, "目黒線", "東横線",

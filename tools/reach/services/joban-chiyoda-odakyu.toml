@@ -20,7 +20,7 @@ operator = "東京地下鉄"
 [[service]]
 key = "jr-joban-chiyoda-odakyu"
 name = "常磐線各駅停車・千代田線・小田急線直通"
-kind = "各駅停車"
+kind = "各駅停車（小田急線内急行）"
 speed_kmh = 33
 name_by_line = true
 lines = [{ operator = "東日本旅客鉄道", name = "常磐線" }, "9号線千代田線", { operator = "小田急電鉄", name = "小田原線" },
