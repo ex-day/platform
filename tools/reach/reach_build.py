@@ -198,7 +198,8 @@ def _points(path: Path, key: str, operator: str, entries) -> list:
             line = _lines(path, key, operator, [entry["line"]])[0]
             out.append((entry.get("stop", entry.get("via")), "stop" in entry, line))
         else:
-            raise ValueError(f"{path.name}:{key}：stops は「駅名」・{{ via = \"駅名\" }}・{{ stop = \"駅名\", line = 路線 }}：{entry!r}")
+            raise ValueError(f"{path.name}:{key}：stops は「駅名」・{{ via = \"駅名\" }}・{{ stop = \"駅名\", line = 路線 }}・"
+                             f"{{ via = \"駅名\", line = 路線 }}：{entry!r}")
     return out
 
 
