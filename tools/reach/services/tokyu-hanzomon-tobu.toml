@@ -25,7 +25,7 @@ gap_m = 20
 [[service]]
 key = "tokyu-hanzomon-tobu-express"
 name = "田園都市線・半蔵門線・東武線直通"
-kind = "急行"
+kind = "急行（半蔵門線内各駅停車）"
 speed_kmh = 38
 name_by_line = true
 lines = ["田園都市線", { operator = "東京地下鉄", name = "11号線半蔵門線" }, { operator = "東武鉄道", name = "伊勢崎線" }]
@@ -36,7 +36,7 @@ stops = ["中央林間", "南町田グランベリーパーク", "長津田", "�
 [[service]]
 key = "tokyu-hanzomon-semi-express"
 name = "田園都市線・半蔵門線直通"
-kind = "準急"
+kind = "準急（半蔵門線内各駅停車）"
 speed_kmh = 35
 name_by_line = true
 lines = ["田園都市線", { operator = "東京地下鉄", name = "11号線半蔵門線" }]
@@ -48,7 +48,7 @@ stops = ["中央林間", "つきみ野", "南町田グランベリーパーク",
 [[service]]
 key = "tokyu-hanzomon-tobu-local"
 name = "田園都市線・半蔵門線・東武線直通"
-kind = "各駅停車"
+kind = "各駅停車（東武線内急行）"
 speed_kmh = 32
 name_by_line = true
 lines = ["田園都市線", { operator = "東京地下鉄", name = "11号線半蔵門線" }, { operator = "東武鉄道", name = "伊勢崎線" }]
