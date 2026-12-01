@@ -307,6 +307,54 @@ class DetourReachApiTest extends DbApiTestSupport {
     }
 
     @Test
+    void 一つの駅にまとめた駅は寄り道先の駅を主で見せ_歩きは使った駅の場所から測る() {
+        // 桜木町と同じ名前の駅の場所（テスト線の駅）を作り、使っている版で桜木町にまとめる（DB V7、#163）。
+        // 桜木町の点とは乗換（10分）でつなぎ、山下公園へは、その駅の場所から歩いて4分とする
+        long member = jdbc.sql("""
+                INSERT INTO place (public_id, name, spatial_type, geom, origin)
+                VALUES ('tststation04', '桜木町駅', 'POINT', ST_SetSRID(ST_MakePoint(139.632, 35.452), 4326)::geography, 'OPERATOR')
+                RETURNING id
+                """).query(Long.class).single();
+        jdbc.sql("INSERT INTO place_kind (place_id, kind) VALUES (:id, '駅')").param("id", member).update();
+        long line = jdbc.sql("""
+                INSERT INTO reach.line (operator, name, service_type, speed_kmh) VALUES ('テスト鉄道', 'テスト線', 'conventional', 40)
+                RETURNING id
+                """).query(Long.class).single();
+        long station = jdbc.sql("""
+                INSERT INTO reach.station (place_id, line_id, name, geom)
+                SELECT :place, :line, '桜木町', geom FROM place WHERE id = :place RETURNING id
+                """).param("place", member).param("line", line).query(Long.class).single();
+        long build = jdbc.sql("SELECT id FROM reach.build WHERE status = 'ACTIVE'").query(Long.class).single();
+        long node = jdbc.sql("""
+                INSERT INTO reach.node (build_id, line_id, geom) SELECT :build, :line, geom FROM place WHERE id = :place RETURNING id
+                """).param("build", build).param("line", line).param("place", member).query(Long.class).single();
+        jdbc.sql("INSERT INTO reach.station_node (build_id, station_id, node_id) VALUES (:build, :station, :node)")
+            .param("build", build).param("station", station).param("node", node).update();
+        jdbc.sql("""
+                INSERT INTO reach.edge (build_id, kind, source, target, cost, reverse_cost)
+                SELECT :build, 'TRANSFER', sn.node_id, :node, 10, 10
+                  FROM reach.station_node sn JOIN reach.station s ON s.id = sn.station_id
+                 WHERE sn.build_id = :build AND s.place_id = (SELECT id FROM place WHERE public_id = :main)
+                """).param("build", build).param("node", node).param("main", SAKURAGICHO).update();
+        jdbc.sql("""
+                INSERT INTO reach.build_station_group (build_id, place_id, main_place_id)
+                SELECT :build, :member, id FROM place WHERE public_id = :main
+                """).param("build", build).param("member", member).param("main", SAKURAGICHO).update();
+        jdbc.sql("""
+                INSERT INTO reach.place_walk (build_id, station_place_id, place_id, walk_min, method)
+                SELECT :build, :member, id, 4, 'SAMPLE' FROM place WHERE public_id = :yamashita
+                """).param("build", build).param("member", member).param("yamashita", sid("place:yamashita")).update();
+
+        var items = items(places(okJson("/detour/reach?from=" + SAKURAGICHO + "&t=60")));
+        @SuppressWarnings("unchecked")
+        var yamashita = items.stream()
+            .filter(i -> ((Map<String, Object>) i.get("place")).get("name").equals("山下公園")).findFirst().orElseThrow();
+        // 寄り道先の駅は主の桜木町で見せ、歩きはテスト線の駅の場所からの4分（石川町からの14分より、乗換10分を足しても短い）
+        assertThat(yamashita).containsEntry("access", Map.of("station", Map.of("id", SAKURAGICHO, "name", "桜木町駅"),
+            "mode", "walk", "minutes", 4, "estimated", true));
+    }
+
+    @Test
     void 続きのページでも駅の範囲の外は400_使っている版がなければ503() {
         String cursor = (String) places(okJson("/detour/reach?from=" + SAKURAGICHO + "&t=60&limit=1")).get("nextCursor");
         assertThat(cursor).isNotNull();
