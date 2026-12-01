@@ -200,6 +200,14 @@ class SampleDataIntegrationTest {
                 REACH_DIR.resolve("tests/station_group_case_separate_assert.sql"));
     }
 
+    @Test
+    void 別の駅と書いた路線に同じ名前の駅の場所が二つ当たると駅をまとめるのが失敗する() {
+        assertThatThrownBy(() -> runScripts(REACH_DIR.resolve("tests/service_graph.sql"),
+                REACH_DIR.resolve("tests/station_group_case.sql"), REACH_DIR.resolve("tests/station_group_case_separate.sql"),
+                REACH_DIR.resolve("tests/station_group_case_separate_ambiguous.sql"), REACH_DIR.resolve("sql/build_station_group.sql")))
+            .hasMessageContaining("separate で、書いた路線で駅の場所が1つに決まらない");
+    }
+
     private static void runScripts(Path... paths) throws Exception {
         var script = new StringBuilder();
         for (Path path : paths) {

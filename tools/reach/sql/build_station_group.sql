@@ -9,7 +9,7 @@
 -- - 乗換の辺：まとまりの中の違う駅の場所の、駅の点（N02 の路線の点と系統の点）どうし。分は乗換の分（reach.transfer_minutes）
 -- - 失敗にするもの（確かめ直す）：路線で駅の場所が1つに決まらない、2つの路線が同じ駅の場所を指す、同じ駅の場所が2つの
 --   まとまりに入る、主から 1 km より離れた駅の場所がある、places にも separate にも書いていない同じ名前の駅の場所が主から
---   1 km 以内にある、separate に書いた路線で駅の場所が見つからない、separate の駅の場所が places の駅の場所と同じ
+--   1 km 以内にある、separate に書いた路線で駅の場所が1つに決まらない（places の駅の場所は数えない）
 --   （N02 の更新で駅の場所が増えた・分かれたときに、確かめずにまとめたり、まとめ漏れたりしないように）
 
 -- 定義の駅の場所の候補：同じ名前で、書いた路線の駅があり、版のグラフに点がある駅の場所
@@ -40,6 +40,17 @@ SELECT DISTINCT ord, seq, name, place_id FROM grp_candidate;
 CREATE TEMP TABLE grp_main AS
 SELECT ord, name, place_id AS main_place_id FROM grp_place WHERE seq = 1;
 
+-- separate の駅の場所の候補（下で1つに決まることを確かめ、その駅の場所だけを「書いていない駅の場所」の確かめから外す）
+CREATE TEMP TABLE grp_separate AS
+SELECT DISTINCT x.ord, x.operator, x.line_name, s.place_id
+  FROM svc_station_group_separate x
+  JOIN svc_station_group g ON g.ord = x.ord
+  JOIN reach.line l ON l.operator = x.operator AND l.name = x.line_name
+  JOIN reach.station s ON s.line_id = l.id AND normalize(s.name, NFC) = normalize(g.name, NFC)
+ WHERE EXISTS (SELECT 1 FROM reach.station_node sn
+                WHERE sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint)
+   AND NOT EXISTS (SELECT 1 FROM grp_place gp WHERE gp.ord = x.ord AND gp.place_id = s.place_id);
+
 DO $$
 DECLARE r record;
 BEGIN
@@ -60,15 +71,17 @@ BEGIN
   IF r.bad IS NOT NULL THEN
     RAISE EXCEPTION 'まとめる駅で、主の駅の場所から 1 km より離れた駅の場所がある：%', r.bad;
   END IF;
-  -- separate（確かめてまとめないと決めた駅の場所）：書いた路線で、同じ名前の駅の場所が見つからない、または places の駅の場所と同じ
-  SELECT string_agg(g.name || '：' || x.operator || ' ' || x.line_name, '、') AS bad INTO r
-    FROM svc_station_group_separate x JOIN svc_station_group g ON g.ord = x.ord
-   WHERE NOT EXISTS (SELECT 1 FROM reach.station s JOIN reach.line l ON l.id = s.line_id
-                       JOIN reach.station_node sn ON sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint
-                      WHERE l.operator = x.operator AND l.name = x.line_name AND normalize(s.name, NFC) = normalize(g.name, NFC)
-                        AND NOT EXISTS (SELECT 1 FROM grp_place gp WHERE gp.ord = x.ord AND gp.place_id = s.place_id));
+  -- separate（確かめてまとめないと決めた駅の場所）は、places と同じく駅の場所1つに決まること（同じ名前で、書いた路線の駅があり、
+  -- 版のグラフに点があり、places の駅の場所でない）。0 なら N02 の更新でなくなった、2つ以上なら確かめていない駅の場所が増えた
+  -- （PR #180 の再レビュー）
+  SELECT string_agg(name || '：' || operator || ' ' || line_name || '（' || n || '）', '、') AS bad INTO r
+    FROM (SELECT x.ord, g.name, x.operator, x.line_name, count(DISTINCT gs.place_id) AS n
+            FROM svc_station_group_separate x JOIN svc_station_group g ON g.ord = x.ord
+            LEFT JOIN grp_separate gs ON gs.ord = x.ord AND gs.operator = x.operator AND gs.line_name = x.line_name
+           GROUP BY x.ord, g.name, x.operator, x.line_name) y
+   WHERE n <> 1;
   IF r.bad IS NOT NULL THEN
-    RAISE EXCEPTION 'まとめる駅の separate で、書いた路線の同じ名前の駅の場所が見つからない（または places と同じ駅の場所）：%', r.bad;
+    RAISE EXCEPTION 'まとめる駅の separate で、書いた路線で駅の場所が1つに決まらない（括弧は見つかった駅の場所の数。places の駅の場所は数えない）：%', r.bad;
   END IF;
   -- places にも separate にも書いていない同じ名前の駅の場所（版のグラフに点がある駅）が、主から 1 km 以内にある
   SELECT string_agg(gm.name || '（' || round(ST_Distance(pm.geom, px.geom)) || 'm、'
@@ -80,10 +93,7 @@ BEGIN
                    JOIN reach.station_node sn ON sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint
                   WHERE s.place_id = px.id AND normalize(s.name, NFC) = normalize(gm.name, NFC))
      AND NOT EXISTS (SELECT 1 FROM grp_place gp WHERE gp.ord = gm.ord AND gp.place_id = px.id)
-     AND NOT EXISTS (SELECT 1 FROM svc_station_group_separate x
-                       JOIN reach.line l ON l.operator = x.operator AND l.name = x.line_name
-                       JOIN reach.station s ON s.line_id = l.id AND s.place_id = px.id
-                      WHERE x.ord = gm.ord);
+     AND NOT EXISTS (SELECT 1 FROM grp_separate gs WHERE gs.ord = gm.ord AND gs.place_id = px.id);
   IF r.bad IS NOT NULL THEN
     RAISE EXCEPTION 'まとめる駅で、書いていない同じ名前の駅の場所が主から 1 km 以内にある（同じ駅の中で乗り換えられるか確かめ、places に足すか、別の駅なら separate に路線とまとめない理由を書く）：%', r.bad;
   END IF;
