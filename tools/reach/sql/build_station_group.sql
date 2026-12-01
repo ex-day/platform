@@ -1,13 +1,15 @@
 -- ex-day：版の鉄道のグラフで、同じ名前で駅の場所が分かれている駅を1つの駅としてまとめる（F06「データの形」1、#163。DB V7）
 --
 -- reach_build.py が、build_rail.sql・build_service.sql のあとに、同じセッションで流す。定義（tools/reach/station_groups.toml）は
--- 一時の表 svc_station_group（ord・name）と svc_station_group_place（ord・seq・operator・line_name。seq 1 が主）に入れておく。
+-- 一時の表 svc_station_group（ord・name）と svc_station_group_place（ord・seq・operator・line_name。seq 1 が主）、
+-- svc_station_group_separate（ord・operator・line_name。確かめてまとめないと決めた、近くの同じ名前の駅の場所）に入れておく。
 --
 -- - まとまり：定義に書いた駅の場所だけ（人が確かめた駅の場所。PR #180 のレビュー）。駅の場所は、同じ名前（NFC にそろえる）で、
 --   書いた N02 の路線の駅があり、版のグラフに点がある駅の場所で探す。主でない駅の場所を reach.build_station_group に入れる
 -- - 乗換の辺：まとまりの中の違う駅の場所の、駅の点（N02 の路線の点と系統の点）どうし。分は乗換の分（reach.transfer_minutes）
 -- - 失敗にするもの（確かめ直す）：路線で駅の場所が1つに決まらない、2つの路線が同じ駅の場所を指す、同じ駅の場所が2つの
---   まとまりに入る、主から 1 km より離れた駅の場所がある、書いていない同じ名前の駅の場所が主から 1 km 以内にある
+--   まとまりに入る、主から 1 km より離れた駅の場所がある、places にも separate にも書いていない同じ名前の駅の場所が主から
+--   1 km 以内にある、separate に書いた路線で駅の場所が見つからない、separate の駅の場所が places の駅の場所と同じ
 --   （N02 の更新で駅の場所が増えた・分かれたときに、確かめずにまとめたり、まとめ漏れたりしないように）
 
 -- 定義の駅の場所の候補：同じ名前で、書いた路線の駅があり、版のグラフに点がある駅の場所
@@ -58,7 +60,17 @@ BEGIN
   IF r.bad IS NOT NULL THEN
     RAISE EXCEPTION 'まとめる駅で、主の駅の場所から 1 km より離れた駅の場所がある：%', r.bad;
   END IF;
-  -- 書いていない同じ名前の駅の場所（版のグラフに点がある駅）が、主から 1 km 以内にある
+  -- separate（確かめてまとめないと決めた駅の場所）：書いた路線で、同じ名前の駅の場所が見つからない、または places の駅の場所と同じ
+  SELECT string_agg(g.name || '：' || x.operator || ' ' || x.line_name, '、') AS bad INTO r
+    FROM svc_station_group_separate x JOIN svc_station_group g ON g.ord = x.ord
+   WHERE NOT EXISTS (SELECT 1 FROM reach.station s JOIN reach.line l ON l.id = s.line_id
+                       JOIN reach.station_node sn ON sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint
+                      WHERE l.operator = x.operator AND l.name = x.line_name AND normalize(s.name, NFC) = normalize(g.name, NFC)
+                        AND NOT EXISTS (SELECT 1 FROM grp_place gp WHERE gp.ord = x.ord AND gp.place_id = s.place_id));
+  IF r.bad IS NOT NULL THEN
+    RAISE EXCEPTION 'まとめる駅の separate で、書いた路線の同じ名前の駅の場所が見つからない（または places と同じ駅の場所）：%', r.bad;
+  END IF;
+  -- places にも separate にも書いていない同じ名前の駅の場所（版のグラフに点がある駅）が、主から 1 km 以内にある
   SELECT string_agg(gm.name || '（' || round(ST_Distance(pm.geom, px.geom)) || 'm、'
                     || (SELECT string_agg(DISTINCT l.operator || ' ' || l.name, '・') FROM reach.station s2
                           JOIN reach.line l ON l.id = s2.line_id WHERE s2.place_id = px.id) || '）', '、') AS bad INTO r
@@ -67,9 +79,13 @@ BEGIN
    WHERE EXISTS (SELECT 1 FROM reach.station s
                    JOIN reach.station_node sn ON sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint
                   WHERE s.place_id = px.id AND normalize(s.name, NFC) = normalize(gm.name, NFC))
-     AND NOT EXISTS (SELECT 1 FROM grp_place gp WHERE gp.ord = gm.ord AND gp.place_id = px.id);
+     AND NOT EXISTS (SELECT 1 FROM grp_place gp WHERE gp.ord = gm.ord AND gp.place_id = px.id)
+     AND NOT EXISTS (SELECT 1 FROM svc_station_group_separate x
+                       JOIN reach.line l ON l.operator = x.operator AND l.name = x.line_name
+                       JOIN reach.station s ON s.line_id = l.id AND s.place_id = px.id
+                      WHERE x.ord = gm.ord);
   IF r.bad IS NOT NULL THEN
-    RAISE EXCEPTION 'まとめる駅で、書いていない同じ名前の駅の場所が主から 1 km 以内にある（確かめて places に足すか、まとめない理由を書く）：%', r.bad;
+    RAISE EXCEPTION 'まとめる駅で、書いていない同じ名前の駅の場所が主から 1 km 以内にある（同じ駅の中で乗り換えられるか確かめ、places に足すか、別の駅なら separate に路線とまとめない理由を書く）：%', r.bad;
   END IF;
 END $$;
 

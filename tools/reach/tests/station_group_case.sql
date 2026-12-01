@@ -22,3 +22,5 @@ SELECT n.build_id, s.id, n.id FROM reach.station s JOIN reach.line l ON l.id = s
 CREATE TEMP TABLE svc_station_group (ord integer PRIMARY KEY, name text NOT NULL);
 CREATE TEMP TABLE svc_station_group_place (ord integer NOT NULL, seq integer NOT NULL, operator text NOT NULL, line_name text NOT NULL,
                                            PRIMARY KEY (ord, seq));
+CREATE TEMP TABLE svc_station_group_separate (ord integer NOT NULL, operator text NOT NULL, line_name text NOT NULL,
+                                              PRIMARY KEY (ord, operator, line_name));

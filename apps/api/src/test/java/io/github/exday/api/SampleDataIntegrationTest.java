@@ -193,6 +193,13 @@ class SampleDataIntegrationTest {
             .hasMessageContaining("1 km より離れた");
     }
 
+    @Test
+    void 確かめて別の駅と書いた近くの同じ名前の駅の場所はまとめずに版を作れる() throws Exception {
+        runScripts(REACH_DIR.resolve("tests/service_graph.sql"), REACH_DIR.resolve("tests/station_group_case.sql"),
+                REACH_DIR.resolve("tests/station_group_case_separate.sql"), REACH_DIR.resolve("sql/build_station_group.sql"),
+                REACH_DIR.resolve("tests/station_group_case_separate_assert.sql"));
+    }
+
     private static void runScripts(Path... paths) throws Exception {
         var script = new StringBuilder();
         for (Path path : paths) {
