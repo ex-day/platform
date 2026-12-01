@@ -1,35 +1,55 @@
 -- ex-day：版の鉄道のグラフで、同じ名前で駅の場所が分かれている駅を1つの駅としてまとめる（F06「データの形」1、#163。DB V7）
 --
 -- reach_build.py が、build_rail.sql・build_service.sql のあとに、同じセッションで流す。定義（tools/reach/station_groups.toml）は
--- 一時の表 svc_station_group（ord・name）に入れておく。
+-- 一時の表 svc_station_group（ord・name）と svc_station_group_place（ord・seq・operator・line_name。seq 1 が主）に入れておく。
 --
--- - まとまり：同じ名前（NFC にそろえる）で、版のグラフに点がある駅の場所。主は路線（N02 の駅）のいちばん多い駅の場所
---   （同じ数なら id の小さいほう）。主でない駅の場所を reach.build_station_group に入れる
+-- - まとまり：定義に書いた駅の場所だけ（人が確かめた駅の場所。PR #180 のレビュー）。駅の場所は、同じ名前（NFC にそろえる）で、
+--   書いた N02 の路線の駅があり、版のグラフに点がある駅の場所で探す。主でない駅の場所を reach.build_station_group に入れる
 -- - 乗換の辺：まとまりの中の違う駅の場所の、駅の点（N02 の路線の点と系統の点）どうし。分は乗換の分（reach.transfer_minutes）
--- - 失敗にするもの：同じ名前の駅の場所が1つしかない（2つ以上でなければまとめられない）、主から 1 km より離れた駅の場所がある
+-- - 失敗にするもの（確かめ直す）：路線で駅の場所が1つに決まらない、2つの路線が同じ駅の場所を指す、同じ駅の場所が2つの
+--   まとまりに入る、主から 1 km より離れた駅の場所がある、書いていない同じ名前の駅の場所が主から 1 km 以内にある
+--   （N02 の更新で駅の場所が増えた・分かれたときに、確かめずにまとめたり、まとめ漏れたりしないように）
 
-CREATE TEMP TABLE grp_place AS
-SELECT g.ord, g.name, s.place_id, count(DISTINCT s.id) AS n_station
+-- 定義の駅の場所の候補：同じ名前で、書いた路線の駅があり、版のグラフに点がある駅の場所
+CREATE TEMP TABLE grp_candidate AS
+SELECT gp.ord, gp.seq, g.name, gp.operator, gp.line_name, s.place_id
   FROM svc_station_group g
-  JOIN reach.station s ON normalize(s.name, NFC) = normalize(g.name, NFC)
- WHERE EXISTS (SELECT 1 FROM reach.station_node sn
-                WHERE sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint)
- GROUP BY g.ord, g.name, s.place_id;
-
-CREATE TEMP TABLE grp_main AS
-SELECT DISTINCT ON (ord) ord, name, place_id AS main_place_id
-  FROM grp_place
- ORDER BY ord, n_station DESC, place_id;
+  JOIN svc_station_group_place gp ON gp.ord = g.ord
+  LEFT JOIN reach.line l ON l.operator = gp.operator AND l.name = gp.line_name
+  LEFT JOIN reach.station s ON s.line_id = l.id AND normalize(s.name, NFC) = normalize(g.name, NFC)
+        AND EXISTS (SELECT 1 FROM reach.station_node sn
+                     WHERE sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint);
 
 DO $$
 DECLARE r record;
 BEGIN
-  SELECT string_agg(g.name || '（' || coalesce(x.n, 0) || '）', '、' ORDER BY g.ord) AS bad INTO r
-    FROM svc_station_group g
-    LEFT JOIN (SELECT ord, count(*) AS n FROM grp_place GROUP BY ord) x ON x.ord = g.ord
-   WHERE coalesce(x.n, 0) < 2;
+  SELECT string_agg(name || '：' || operator || ' ' || line_name || '（' || n || '）', '、') AS bad INTO r
+    FROM (SELECT name, operator, line_name, count(DISTINCT place_id) AS n FROM grp_candidate
+           GROUP BY ord, seq, name, operator, line_name) x
+   WHERE n <> 1;
   IF r.bad IS NOT NULL THEN
-    RAISE EXCEPTION 'まとめる駅で、同じ名前の駅の場所が2つ以上ない（括弧は版のグラフにある駅の場所の数）：%', r.bad;
+    RAISE EXCEPTION 'まとめる駅で、路線で駅の場所が1つに決まらない（括弧は見つかった駅の場所の数）：%', r.bad;
+  END IF;
+END $$;
+
+CREATE TEMP TABLE grp_place AS
+SELECT DISTINCT ord, seq, name, place_id FROM grp_candidate;
+
+CREATE TEMP TABLE grp_main AS
+SELECT ord, name, place_id AS main_place_id FROM grp_place WHERE seq = 1;
+
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT string_agg(DISTINCT a.name, '、') AS bad INTO r
+    FROM grp_place a JOIN grp_place b ON b.ord = a.ord AND b.seq > a.seq AND b.place_id = a.place_id;
+  IF r.bad IS NOT NULL THEN
+    RAISE EXCEPTION 'まとめる駅で、2つの路線が同じ駅の場所を指す：%', r.bad;
+  END IF;
+  SELECT string_agg(DISTINCT gp.name, '、') AS bad INTO r
+    FROM grp_place gp JOIN grp_place other ON other.place_id = gp.place_id AND other.ord <> gp.ord;
+  IF r.bad IS NOT NULL THEN
+    RAISE EXCEPTION 'まとめる駅で、同じ駅の場所が2つのまとまりに入る：%', r.bad;
   END IF;
   SELECT string_agg(gp.name || '（' || round(ST_Distance(pm.geom, pp.geom)) || 'm）', '、' ORDER BY gp.ord) AS bad INTO r
     FROM grp_place gp JOIN grp_main gm ON gm.ord = gp.ord
@@ -38,10 +58,18 @@ BEGIN
   IF r.bad IS NOT NULL THEN
     RAISE EXCEPTION 'まとめる駅で、主の駅の場所から 1 km より離れた駅の場所がある：%', r.bad;
   END IF;
-  SELECT string_agg(DISTINCT gp.name, '、') AS bad INTO r
-    FROM grp_place gp JOIN grp_place other ON other.place_id = gp.place_id AND other.ord <> gp.ord;
+  -- 書いていない同じ名前の駅の場所（版のグラフに点がある駅）が、主から 1 km 以内にある
+  SELECT string_agg(gm.name || '（' || round(ST_Distance(pm.geom, px.geom)) || 'm、'
+                    || (SELECT string_agg(DISTINCT l.operator || ' ' || l.name, '・') FROM reach.station s2
+                          JOIN reach.line l ON l.id = s2.line_id WHERE s2.place_id = px.id) || '）', '、') AS bad INTO r
+    FROM grp_main gm JOIN place pm ON pm.id = gm.main_place_id
+    JOIN place px ON ST_DWithin(pm.geom, px.geom, 1000)
+   WHERE EXISTS (SELECT 1 FROM reach.station s
+                   JOIN reach.station_node sn ON sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint
+                  WHERE s.place_id = px.id AND normalize(s.name, NFC) = normalize(gm.name, NFC))
+     AND NOT EXISTS (SELECT 1 FROM grp_place gp WHERE gp.ord = gm.ord AND gp.place_id = px.id);
   IF r.bad IS NOT NULL THEN
-    RAISE EXCEPTION 'まとめる駅で、同じ駅の場所が2つのまとまりに入る：%', r.bad;
+    RAISE EXCEPTION 'まとめる駅で、書いていない同じ名前の駅の場所が主から 1 km 以内にある（確かめて places に足すか、まとめない理由を書く）：%', r.bad;
   END IF;
 END $$;
 

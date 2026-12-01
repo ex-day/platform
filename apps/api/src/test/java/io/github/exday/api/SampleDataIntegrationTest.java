@@ -163,18 +163,26 @@ class SampleDataIntegrationTest {
     // 1つの接続で、ファイルをつないで流す（一時の表を引き継ぐ）。最初のファイルが BEGIN し、最後が ROLLBACK する
     // （失敗したときは接続を閉じてロールバックする）
     @Test
-    void 駅をまとめるSQLが主を選び駅の場所どうしに乗換の辺を足す() throws Exception {
+    void 駅をまとめるSQLが書いた駅の場所をまとめ駅の場所どうしに乗換の辺を足す() throws Exception {
         runScripts(REACH_DIR.resolve("tests/service_graph.sql"), REACH_DIR.resolve("tests/station_group_case.sql"),
                 REACH_DIR.resolve("tests/station_group_case_ok.sql"), REACH_DIR.resolve("sql/build_station_group.sql"),
                 REACH_DIR.resolve("tests/station_group_case_ok_assert.sql"));
     }
 
     @Test
-    void 同じ名前の駅の場所が一つしかない駅をまとめようとすると失敗する() {
+    void 書いた路線で駅の場所が決まらない駅をまとめようとすると失敗する() {
         assertThatThrownBy(() -> runScripts(REACH_DIR.resolve("tests/service_graph.sql"),
-                REACH_DIR.resolve("tests/station_group_case.sql"), REACH_DIR.resolve("tests/station_group_case_single.sql"),
+                REACH_DIR.resolve("tests/station_group_case.sql"), REACH_DIR.resolve("tests/station_group_case_notfound.sql"),
                 REACH_DIR.resolve("sql/build_station_group.sql")))
-            .hasMessageContaining("同じ名前の駅の場所が2つ以上ない");
+            .hasMessageContaining("路線で駅の場所が1つに決まらない");
+    }
+
+    @Test
+    void 書いていない同じ名前の駅の場所が近くにあると駅をまとめるのが失敗する() {
+        assertThatThrownBy(() -> runScripts(REACH_DIR.resolve("tests/service_graph.sql"),
+                REACH_DIR.resolve("tests/station_group_case.sql"), REACH_DIR.resolve("tests/station_group_case_unlisted.sql"),
+                REACH_DIR.resolve("sql/build_station_group.sql")))
+            .hasMessageContaining("書いていない同じ名前の駅の場所");
     }
 
     @Test

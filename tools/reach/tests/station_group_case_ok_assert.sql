@@ -5,7 +5,7 @@ BEGIN
     RAISE NOTICE 'OK: %', label;
 END $$;
 
--- 主は駅（路線）の多い、もとの T3 の駅の場所（A線・B線・C線・G線）。K線の T3 の駅の場所が主でない駅の場所として入る
+-- 主は定義の最初に書いた A線の T3 の駅の場所（もとの T3。A線・B線・C線・G線）。K線の T3 の駅の場所が主でない駅の場所として入る
 SELECT pg_temp.g_expect('T3 のまとまり：主でない駅の場所は K線の T3 の1つ、主はもとの T3',
     (SELECT count(*) FROM reach.build_station_group WHERE build_id = current_setting('reach.build_id')::bigint) = 1
     AND (SELECT p.id FROM reach.build_station_group g JOIN place p ON p.id = g.place_id

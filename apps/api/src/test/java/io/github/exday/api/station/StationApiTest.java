@@ -177,8 +177,24 @@ class StationApiTest extends DbApiTestSupport {
             "place", ref("place:sakuragicho", "桜木町駅"),
             "lines", List.of(line("JR東日本", "京浜東北線"), line("JR東日本", "根岸線"), line("テスト鉄道", "テスト線"),
                 line("横浜市営地下鉄", "ブルーライン"))));
+        // まわりの駅は、まとまりの中のいちばん近い駅の場所を1件だけ出す（距離・範囲はその駅の場所で測り、選んだあとの計算も
+        // その駅の場所から始める。PR #180 のレビュー）。テスト線の駅の場所のすぐ近くでは、主でないテスト線の駅の場所を返し、路線は
+        // まとまり全部
+        var nearMember = postJson("/stations/nearby", """
+                {"latitude": 35.4521, "longitude": 139.6321}
+                """);
+        assertThat(nearMember.getStatusCode().value()).isEqualTo(200);
+        var nearby = items(nearMember.getBody());
+        assertThat(placesOf(nearby)).filteredOn(p -> ((Map<?, ?>) p).get("name").equals("桜木町駅"))
+            .containsExactly(Map.of("id", "tststation03", "name", "桜木町駅"));
+        assertThat(nearby.get(0)).containsEntry("station", Map.of(
+            "place", Map.of("id", "tststation03", "name", "桜木町駅"),
+            "lines", List.of(line("JR東日本", "京浜東北線"), line("JR東日本", "根岸線"), line("テスト鉄道", "テスト線"),
+                line("横浜市営地下鉄", "ブルーライン"))));
+        assertThat(((Number) nearby.get(0).get("distanceMeters")).intValue()).isLessThan(30);
+        // 場所のまわりでも、桜木町は1件だけ
         assertThat(placesOf(items(okJson("/places/" + sid("place:kishamichi") + "/nearby-stations"))))
-            .doesNotContain(Map.of("id", "tststation03", "name", "桜木町駅"));
+            .filteredOn(p -> ((Map<?, ?>) p).get("name").equals("桜木町駅")).hasSize(1);
     }
 
     @Test

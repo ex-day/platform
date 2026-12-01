@@ -287,26 +287,45 @@ def load_services(cur, defs: list) -> int:
 
 
 def read_station_groups(path: Path) -> list:
-    """1つの駅としてまとめる駅の定義（station_groups.toml）を読んで確かめる（版を作り始める前に。#163）。駅の名前の並びを返す。"""
+    """1つの駅としてまとめる駅の定義（station_groups.toml）を読んで確かめる（版を作り始める前に。#163）。
+
+    返すのは (駅の名前, [(事業者, 路線), ...]) の並び。路線の並びの最初が主の駅の場所（PR #180 のレビュー）。
+    """
     with path.open("rb") as f:
         doc = tomllib.load(f)
     if set(doc) - {"group"}:
         raise ValueError(f"{path.name}：[[group]] だけを書く：{sorted(set(doc) - {'group'})}")
-    names = []
+    groups, names = [], set()
     for g in doc.get("group", []):
-        if set(g) - {"name", "note"} or not isinstance(g.get("name"), str) or not g["name"]:
-            raise ValueError(f"{path.name}:group：name（駅の名前）と note だけを書く：{g!r}")
+        if set(g) - {"name", "note", "places"} or not isinstance(g.get("name"), str) or not g["name"]:
+            raise ValueError(f"{path.name}:group：name（駅の名前）・places・note だけを書く：{g!r}")
         if g["name"] in names:
             raise ValueError(f"{path.name}:group：同じ駅を2回書いている：{g['name']}")
-        names.append(g["name"])
-    return names
+        names.add(g["name"])
+        places = g.get("places")
+        if not isinstance(places, list) or len(places) < 2:
+            raise ValueError(f"{path.name}:group {g['name']}：places に駅の場所を2つ以上書く")
+        pairs = []
+        for pl in places:
+            if not isinstance(pl, dict) or set(pl) != {"operator", "line"} \
+                    or not all(isinstance(v, str) and v for v in pl.values()):
+                raise ValueError(f"{path.name}:group {g['name']}：places は {{ operator = \"事業者\", line = \"路線\" }}：{pl!r}")
+            pairs.append((pl["operator"], pl["line"]))
+        if len(set(pairs)) != len(pairs):
+            raise ValueError(f"{path.name}:group {g['name']}：places に同じ路線を2回書いている")
+        groups.append((g["name"], pairs))
+    return groups
 
 
-def load_station_groups(cur, names: list) -> None:
+def load_station_groups(cur, groups: list) -> None:
     """読んだまとめる駅を、build_station_group.sql が読む一時の表に入れる（#163）。"""
     cur.execute("CREATE TEMP TABLE svc_station_group (ord integer PRIMARY KEY, name text NOT NULL)")
-    for ord_, name in enumerate(names, start=1):
+    cur.execute("CREATE TEMP TABLE svc_station_group_place (ord integer NOT NULL, seq integer NOT NULL,"
+                " operator text NOT NULL, line_name text NOT NULL, PRIMARY KEY (ord, seq))")
+    for ord_, (name, pairs) in enumerate(groups, start=1):
         cur.execute("INSERT INTO svc_station_group VALUES (%s, %s)", (ord_, name))
+        for seq, (operator, line) in enumerate(pairs, start=1):
+            cur.execute("INSERT INTO svc_station_group_place VALUES (%s, %s, %s, %s)", (ord_, seq, operator, line))
 
 
 def report_station_group(cur) -> None:
@@ -357,7 +376,7 @@ def build(args) -> None:
                "transfer_minutes": TRANSFER_MINUTES, "walk_cap_minutes": WALK_CAP_MINUTES,
                "walk_meters_per_minute": WALK_METERS_PER_MINUTE, "min_island_nodes": MIN_ISLAND_NODES,
                "snap_meters": SNAP_METERS,
-               "services": sorted(svc["key"] for svc in services[0]), "station_groups": station_groups}
+               "services": sorted(svc["key"] for svc in services[0]), "station_groups": [name for name, _ in station_groups]}
     with psycopg.connect(DSN) as conn:
         # 場所の変更のトランザクションが終わるのを待ってから版の行を足す（DB V5 の reach.build_lock_key の説明）
         conn.execute("SELECT pg_advisory_xact_lock(reach.build_lock_key())")
