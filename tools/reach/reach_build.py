@@ -350,6 +350,29 @@ def report_station_group(cur) -> None:
     log(f"まとめた駅：{len(items)} 件" + ("" if not items else "：" + "、".join(items)))
 
 
+def report_station_changes(cur, build_id: int) -> None:
+    """使っている版（ACTIVE）と比べて、駅（路線ごと）が増えた・なくなったものをログに出す（駅の新設・廃止・名前の変更を人が
+    確かめるため。2026-12-01 の人の判断、#163）。駅の候補・路線は、使っている版のグラフに点がある駅だけを出す。"""
+    cur.execute("""
+        WITH cur_b AS (SELECT id FROM reach.build WHERE status = 'ACTIVE'),
+             a AS (SELECT DISTINCT sn.station_id FROM reach.station_node sn JOIN cur_b ON sn.build_id = cur_b.id),
+             b AS (SELECT DISTINCT sn.station_id FROM reach.station_node sn WHERE sn.build_id = %s)
+        SELECT CASE WHEN a.station_id IS NULL THEN 'added' ELSE 'removed' END,
+               s.name || '（' || l.operator || ' ' || l.name || '）'
+          FROM a FULL JOIN b ON b.station_id = a.station_id
+          JOIN reach.station s ON s.id = coalesce(a.station_id, b.station_id) JOIN reach.line l ON l.id = s.line_id
+         WHERE (a.station_id IS NULL OR b.station_id IS NULL) AND EXISTS (SELECT 1 FROM cur_b)
+         ORDER BY 1, 2""", (build_id,))
+    rows = cur.fetchall()
+    if not rows and cur.execute("SELECT 1 FROM reach.build WHERE status = 'ACTIVE'").fetchone() is None:
+        log("駅の増減：使っている版がないので比べない")
+        return
+    for state, label in (("added", "増えた"), ("removed", "なくなった")):
+        items = [name for st, name in rows if st == state]
+        shown = "、".join(items[:30]) + ("、…" if len(items) > 30 else "")
+        log(f"駅の増減（使っている版と比べて）：{label} {len(items)} 件" + ("" if not items else "：" + shown))
+
+
 def settings(cur, build_id: int, n02_year: int) -> None:
     for key, value in (("reach.build_id", build_id), ("reach.n02_year", n02_year),
                        ("reach.transfer_minutes", TRANSFER_MINUTES), ("reach.walk_cap_minutes", WALK_CAP_MINUTES),
@@ -414,6 +437,7 @@ def build(args) -> None:
             if n_edge == 0 or n_station_node == 0:
                 raise RuntimeError(f"鉄道のグラフが空（辺 {n_edge} 本、グラフに結び付いた駅の点 {n_station_node} 個）。"
                                    "N02 のフォルダ・--bbox を確かめる")
+            report_station_changes(cur, build_id)
             n_service = load_services(cur, services)
             cur.execute((SQL_DIR / "build_service.sql").read_text(encoding="utf-8"))
             cur.execute("SELECT (SELECT count(*) FROM reach.build_service WHERE build_id = %s),"

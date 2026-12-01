@@ -198,6 +198,18 @@ class StationApiTest extends DbApiTestSupport {
     }
 
     @Test
+    void 使っている版のグラフにない路線は出さない() {
+        // N02 の更新で、横浜の京急本線だけが廃止された（使っている版のグラフに点がない）とする（2026-12-01 の人の判断、#163）
+        jdbc.sql("""
+                DELETE FROM reach.station_node sn USING reach.station s, reach.line l
+                 WHERE sn.station_id = s.id AND l.id = s.line_id AND l.operator = '京浜急行電鉄' AND l.name = '本線'
+                """).update();
+        @SuppressWarnings("unchecked")
+        var lines = (List<Object>) items(searchOk("横浜")).get(0).get("lines");
+        assertThat(lines).doesNotContain(line("京急", "本線")).contains(line("東急", "東横線"));
+    }
+
+    @Test
     void 廃止した駅は出さない() {
         jdbc.sql("UPDATE place SET status = 'ABOLISHED' WHERE public_id = :id").param("id", sid("place:ishikawacho")).update();
         assertThat(items(searchOk("町"))).extracting(s -> s.get("place"))

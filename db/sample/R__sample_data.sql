@@ -564,6 +564,14 @@ INSERT INTO reach.node (build_id, line_id, geom)
 SELECT (SELECT id FROM reach.build WHERE version = 'sample.1'), line_id, geom FROM sample_graph_station ORDER BY station_id;
 INSERT INTO reach.station_node (build_id, station_id, node_id)
 SELECT n.build_id, g.station_id, n.id FROM sample_graph_station g JOIN reach.node n ON n.line_id = g.line_id AND ST_Equals(n.geom::geometry, g.geom::geometry);
+-- 辺を作らない路線の駅（横浜の京急・東急・相鉄・みなとみらい線・横須賀線、鶴見の鶴見線）にも、点だけ置く。
+-- 駅の候補の路線は、使っている版のグラフに点がある路線だけを出すため（N02 の更新で廃止された路線を出さない。#163）
+INSERT INTO reach.node (build_id, line_id, geom)
+SELECT (SELECT id FROM reach.build WHERE version = 'sample.1'), s.line_id, s.geom
+  FROM reach.station s WHERE NOT EXISTS (SELECT 1 FROM sample_graph_station g WHERE g.station_id = s.id) ORDER BY s.id;
+INSERT INTO reach.station_node (build_id, station_id, node_id)
+SELECT n.build_id, s.id, n.id FROM reach.station s JOIN reach.node n ON n.line_id = s.line_id AND ST_Equals(n.geom::geometry, s.geom::geometry)
+ WHERE NOT EXISTS (SELECT 1 FROM sample_graph_station g WHERE g.station_id = s.id);
 
 INSERT INTO reach.edge (build_id, kind, line_id, source, target, length_m, cost, reverse_cost)
 SELECT a.build_id, 'RIDE', a.line_id, a.node_id, b.node_id, v.length_m,

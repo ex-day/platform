@@ -99,7 +99,7 @@ public class StationQueries {
         """;
 
     // 駅を通る路線：使っている版（ACTIVE）の探索用の路線（運行系統。停車駅ごとの名前があればそれ。事業者は、その駅の
-    // 路線の事業者。事業者をまたぐ直通でも、駅ごとにその駅の事業者を出す）と、N02 の路線。
+    // 路線の事業者。事業者をまたぐ直通でも、駅ごとにその駅の事業者を出す）と、使っている版のグラフに点がある N02 の路線。
     // N02 の路線のうち、版で置き換えた路線（reach.build_replaced_line）は、その駅に乗車の辺が残っているときだけ出す
     // （系統と同じ線路が二重に出ないように。F06「データの形」9、#170）。
     // 事業者・路線は一般的な呼び名で見せる（DB V5 の呼び名の表。無ければ N02 の名前）。見せる名前の順。
@@ -137,6 +137,10 @@ public class StationQueries {
               LEFT JOIN reach.build_station_group g ON g.place_id = s.place_id
                     AND g.build_id = (SELECT b.id FROM reach.build b WHERE b.status = 'ACTIVE')
              WHERE coalesce(g.main_place_id, s.place_id) IN (SELECT station_key FROM req)
+               -- 使っている版のグラフに点がある駅（路線）だけ。N02 の更新で路線の一部だけが廃止された駅で、古い路線を出さない
+               -- （版ごとに切り替える。切り戻すと前の版の路線に戻る。2026-12-01 の人の判断、#163）
+               AND EXISTS (SELECT 1 FROM reach.station_node sn JOIN reach.build b ON b.id = sn.build_id AND b.status = 'ACTIVE'
+                            WHERE sn.station_id = s.id)
                AND NOT EXISTS (
                    SELECT 1 FROM reach.build_replaced_line r JOIN reach.build b ON b.id = r.build_id AND b.status = 'ACTIVE'
                     WHERE r.line_id = s.line_id
