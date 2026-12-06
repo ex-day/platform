@@ -162,14 +162,14 @@
 - 採用されていない場所（新しい場所の案）は `place` に入れない。案は `place_candidate` の列に持つ（3.8節）
 - 場所の重複の統合・廃止は、MVP では運営が SQL で行い、判断の記録を足す（S13、MVP スコープ 5節）
 
-### 3.2.1 駅・行き方・到達点・到達圏（DB V3〜V7。F06）
+### 3.2.1 駅・行き方・到達点・到達圏（DB V3〜V8。F06）
 
 寄り道の到達圏（F06）のための表。設計は [F06「データの形」](ui/functions/F06-detour-reach.md)、DEC-0013 決定2・4・5。`db/migration/V3__add_station_and_place_access.sql` で作った（PR #165）。
 
 | 表 | 主な列 | 制約・備考 |
 |---|---|---|
 | `reach.line` | `operator`、`name` | 路線（N02 の事業者名・路線名）。一意（`operator`, `name`）。表定速度は V4 で足した。見せる呼び名は V5 の `reach.operator_display`・`reach.line_display` |
-| `reach.station` | `place_id`（駅の場所）、`line_id`、`name`（N02 の駅名）、`geom`（点か線） | 計算の中の駅（路線ごとの駅1行）。一意（`line_id`, `place_id`）。`place_id` は種類が「駅」の場所だけ（下の制約のトリガー） |
+| `reach.station` | `place_id`（駅の場所）、`line_id`、`name`（N02 の駅名）、`geom`（点か線） | 計算の中の駅（路線ごとの駅1行）。一意（`line_id`, `place_id`, `name`）。同じ駅の場所・同じ路線でも、N02 の更新で名前が変われば別の行（DB V8。どの駅を使うかは版のグラフで決まる）。`place_id` は種類が「駅」の場所だけ（下の制約のトリガー） |
 | `reach.station_source` | `station_id`、`dataset_year`、`station_code`、`group_code` | N02 の年度ごとの対応。主キー（`station_id`, `dataset_year`）、一意（`dataset_year`, `station_code`） |
 | `place_arrival_point` | `place_id`、`geom`（点）、`kind`（CONFIRMED_ENTRANCE／ESTIMATED）、`mode`（WALK／CAR／BUS）、`source` | 到達点。1つの場所に0以上 |
 | `place_access` | `place_id`、`station_place_id`、`mode`（WALK／BUS／TAXI／OTHER）、`minutes`、`arrival_point_id`、`original_text`・`note`、`source`、`verification`、`source_url`・`retrieved_on`・`verified_at`、`status`（ACTIVE／INVALID／EXTRACTION_FAILED）、`created_decision_id` | 行き方。直さずに足していく。着く先は同じ場所の到達点だけ（複合の外部キー）。人が確かめたものは `verified_at` を持つ（CHECK）。判断の記録を必ず持つ。`minutes` は0以上（駅直結・駅構内は0分。OpenAPI の `DetourAccess.minutes` と同じ）。`station_place_id` は種類が「駅」の場所だけ（下の制約のトリガー）。MVP の F06 は徒歩だけを参照する |
@@ -190,7 +190,7 @@ DB V4（`db/migration/V4__add_reach_graph_and_place_walk.sql`。PR #165、#168�
 
 - 歩きのグラフ（OSM の道）は、V4 では版を作る処理の中だけで使っていた。**V5 から版ごとに残す**（下）
 - **駅を指す列は種類が「駅」の場所だけ**（PR #165 のレビュー）：`reach.station.place_id`・`place_access.station_place_id`。行き方は運営・ユーザー・会話・自動の取得など複数の経路から作られるので、書き込みの処理ごとに頼らず DB で守る。種類は `place_kind` にあり外部キーで表せないため、制約のトリガー（commit の時点で確かめる）で拒み、駅として指されている場所から「駅」の種類を外すことも拒む
-- `reach.station` は今、有効かどうか（状態・期間）を持たない。路線の一部が廃止されたときの扱い（有効なデータの年度で決める／状態か有効期間を持つ／版ごとに切り替える）は #163 の N02 の更新・廃止・名寄せで決める
+- `reach.station` は有効かどうか（状態・期間）を持たない。駅・路線の新設・廃止・名前の変更は版ごとに切り替える（今ある駅は、使っている版のグラフに点がある駅。2026-12-01 の人の判断、#163。F06「データの形」1）
 - 制約の確認：[db/check/v3_checks.sql・v4_checks.sql・v5_checks.sql](../db/check/README.md)
 
 DB V5（`db/migration/V5__keep_walk_graph_and_refresh_place_walk.sql`。#168、#163 の 2026-11-26 の人の判断）：登録した場所をすぐに寄り道に出すための、版の歩きのグラフと場所ごとの作り直し。事業者・路線の呼び名。
@@ -225,6 +225,8 @@ DB V7（`db/migration/V7__add_reach_station_group.sql`。#163）：同じ名前�
 | `reach.build_station_group` | 版、駅の場所（主でない）、主の駅の場所 | 版ごとのまとまり。定義は `tools/reach/station_groups.toml` に持ち（人が確かめた駅の場所を、そこに止まる路線で書く。最初が主）、版を作るときに写す。主の駅の場所は行を持たない。一意（版, 駅の場所）。駅の場所と主は違う |
 
 - 物理的な駅の場所（位置・`place_id`）は残す。探索では、まとまりの駅の場所どうしに乗換（10分）の辺を足す。駅の候補はまとまりごとに1件（名前での検索は主、まわりの駅はいちばん近い駅の場所）で、路線はまとまり全部を出す。歩きは物理的な駅の場所から測る
+
+DB V8（`db/migration/V8__allow_renamed_station_in_place.sql`。#163、PR #181 のレビュー）：`reach.station` の一意を（`line_id`, `place_id`）から（`line_id`, `place_id`, `name`）にする。N02 の更新で駅のまとまりの一部の路線だけ名前が変わったとき、同じ駅の場所・同じ路線の新しい名前の駅を足すため（古い名前の駅に結び付くと、名前の変更が版に反映されず、駅の増減にも出なかった）。古い名前の駅は古い版のグラフから指されたまま残り、切り戻すと古い名前に戻る
 
 ### 3.3 会話と Post（4.3・4.4節）
 

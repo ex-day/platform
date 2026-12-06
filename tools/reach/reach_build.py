@@ -62,6 +62,18 @@ def log(message: str) -> None:
     print(f"{time.strftime('%H:%M:%S')} {message}", flush=True)
 
 
+def log_items(title: str, counts: list[tuple[str, int]], items: list[tuple]) -> None:
+    """人が確かめる一覧をログに出す。件数のまとめを1行、明細を1件1行で全件（省かない）。
+
+    ログの方針（PR #181 のレビュー、2026-12-07）：運営の機能は専用の画面を作らず、AI が流して分け、人が判断する。
+    明細の行は「  見出し | 項目 | 項目 …」の決まった形にして、grep・表アプリで読めるようにする（CSV・表はまだ作らない）。
+    items の各要素は (区分, 項目…)。区分は counts の名前のどれか。
+    """
+    log(f"{title}：" + "、".join(f"{label} {n} 件" for label, n in counts))
+    for item in items:
+        log("  " + " | ".join([title, *(str(v) for v in item)]))
+
+
 def walkable(tags) -> bool:
     hw = tags.get("highway")
     if hw is None or hw in EXCLUDED_HIGHWAY:
@@ -345,32 +357,27 @@ def load_station_groups(cur, groups: list) -> None:
 def report_station_group(cur) -> None:
     """まとめた駅の一覧をログに出す（build_station_group.sql の station_group_report。#163）。"""
     cur.execute("SELECT name, n_place, max_m, n_edge FROM station_group_report ORDER BY ord")
-    items = [f"{name}（駅の場所 {n_place} 件、主から {max_m:.0f}m まで、乗換の辺 {n_edge} 本）"
+    items = [("まとめた", name, f"駅の場所 {n_place} 件", f"主から {max_m:.0f}m まで", f"乗換の辺 {n_edge} 本")
              for name, n_place, max_m, n_edge in cur.fetchall()]
-    log(f"まとめた駅：{len(items)} 件" + ("" if not items else "：" + "、".join(items)))
+    log_items("まとめた駅", [("まとめた", len(items))], items)
 
 
 def report_station_changes(cur, build_id: int) -> None:
-    """使っている版（ACTIVE）と比べて、駅（路線ごと）が増えた・なくなったものをログに出す（駅の新設・廃止・名前の変更を人が
-    確かめるため。2026-12-01 の人の判断、#163）。駅の候補・路線は、使っている版のグラフに点がある駅だけを出す。"""
-    cur.execute("""
-        WITH cur_b AS (SELECT id FROM reach.build WHERE status = 'ACTIVE'),
-             a AS (SELECT DISTINCT sn.station_id FROM reach.station_node sn JOIN cur_b ON sn.build_id = cur_b.id),
-             b AS (SELECT DISTINCT sn.station_id FROM reach.station_node sn WHERE sn.build_id = %s)
-        SELECT CASE WHEN a.station_id IS NULL THEN 'added' ELSE 'removed' END,
-               s.name || '（' || l.operator || ' ' || l.name || '）'
-          FROM a FULL JOIN b ON b.station_id = a.station_id
-          JOIN reach.station s ON s.id = coalesce(a.station_id, b.station_id) JOIN reach.line l ON l.id = s.line_id
-         WHERE (a.station_id IS NULL OR b.station_id IS NULL) AND EXISTS (SELECT 1 FROM cur_b)
-         ORDER BY 1, 2""", (build_id,))
-    rows = cur.fetchall()
-    if not rows and cur.execute("SELECT 1 FROM reach.build WHERE status = 'ACTIVE'").fetchone() is None:
+    """使っている版（ACTIVE）と比べて、駅（路線ごと）が増えた・なくなった・名前が変わったものをログに出す（駅の新設・廃止・
+    名前の変更を人が確かめるため。2026-12-01 の人の判断、#163）。比べ方は station_changes.sql。"""
+    row = cur.execute("SELECT id FROM reach.build WHERE status = 'ACTIVE'").fetchone()
+    if row is None:
         log("駅の増減：使っている版がないので比べない")
         return
-    for state, label in (("added", "増えた"), ("removed", "なくなった")):
-        items = [name for st, name in rows if st == state]
-        shown = "、".join(items[:30]) + ("、…" if len(items) > 30 else "")
-        log(f"駅の増減（使っている版と比べて）：{label} {len(items)} 件" + ("" if not items else "：" + shown))
+    cur.execute("SELECT set_config('reach.base_build_id', %s, false)", (str(row[0]),))
+    cur.execute((SQL_DIR / "station_changes.sql").read_text(encoding="utf-8"))
+    cur.execute("SELECT state, old_name, name, line, place_name FROM station_change ORDER BY state, line, name")
+    rows = cur.fetchall()
+    labels = (("added", "増えた"), ("removed", "なくなった"), ("renamed", "名前が変わった"))
+    items = [(label, f"{old} → {name}" if old else name, line, f"駅の場所 {place}")
+             for state, label in labels for st, old, name, line, place in rows if st == state]
+    log_items("駅の増減（使っている版と比べて）",
+              [(label, sum(1 for r in rows if r[0] == state)) for state, label in labels], items)
 
 
 def settings(cur, build_id: int, n02_year: int) -> None:
@@ -389,18 +396,20 @@ def report_junction(cur) -> None:
     """
     cur.execute("SELECT state, lines, near, latlon FROM junction_report ORDER BY state DESC, lines, latlon")
     rows = cur.fetchall()
-    for state, label in (("used", "使う"), ("unlisted", "書いていない候補")):
-        items = [f"{lines}（{near}、{latlon}）" for s, lines, near, latlon in rows if s == state]
-        log(f"つなぎ目：{label} {len(items)} か所" + ("" if not items else "：" + "、".join(items)))
+    labels = (("used", "使う"), ("unlisted", "書いていない候補"))
+    items = [(label, lines, f"近くの駅 {near}", latlon)
+             for state, label in labels for st, lines, near, latlon in rows if st == state]
+    log_items("つなぎ目", [(label, sum(1 for r in rows if r[0] == state)) for state, label in labels], items)
 
 
 def report_walk(cur) -> None:
     """道に結べなかった駅と、本体以外のつながりに結んだ駅・着く先の数をログに出す（build_walk.sql の walk_report。#163）。"""
     cur.execute("SELECT item, n, examples FROM walk_report")
     r = {item: (n, examples) for item, n, examples in cur.fetchall()}
-    n, examples = r["station_unsnapped"]
-    log(f"歩き：道に結べなかった駅 {n} か所" + (f"（{examples}）" if examples else "")
-        + "。範囲の端に並ぶときは、OSM の元の地域・切り出しの範囲が N02 の範囲を覆っているか確かめる")
+    n, names = r["station_unsnapped"]
+    log_items("歩き：道に結べなかった駅", [("結べなかった", n)], [("結べなかった", name) for name in names or []])
+    if n:
+        log("歩き：結べなかった駅が範囲の端に並ぶときは、OSM の元の地域・切り出しの範囲が N02 の範囲を覆っているか確かめる")
     log(f"歩き：本体以外のつながりに結んだ駅 {r['station_off_main'][0]} か所、"
         f"着く先 {r['target_off_main'][0]} / {r['target_snapped'][0]} 件")
 

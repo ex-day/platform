@@ -41,7 +41,7 @@ ON CONFLICT (operator, name) DO NOTHING;
 
 -- ---------------------------------------------------------------------------
 -- 駅：N02 の駅1行（路線ごとの駅）を、すでにある計算の中の駅に結ぶ。同じ路線・同じ駅名で 1km 以内なら同じ駅とみなす
--- （年度で駅コードが変わっても、station_id と駅の場所は変えない。名寄せの運用は #163）
+-- （年度で駅コードが変わっても、station_id と駅の場所は変えない。名前が変わったら新しい駅。F06「データの形」1、#163）
 -- ---------------------------------------------------------------------------
 CREATE TEMP TABLE n02_match AS
 SELECT n.id AS n02_id, n.station_code, n.group_code, n.station_name, l.id AS line_id,
@@ -93,21 +93,18 @@ UPDATE n02_group g SET place_id = p.id
 INSERT INTO place_kind (place_id, kind)
 SELECT place_id, '駅' FROM n02_group ON CONFLICT DO NOTHING;
 
--- 結べなかった N02 の駅は、計算の中の駅として足す
-WITH created AS (
-  INSERT INTO reach.station (place_id, line_id, name, geom)
-  SELECT g.place_id, m.line_id, m.station_name, m.geom4326::geography
-    FROM n02_match m JOIN n02_group g USING (group_code)
-   WHERE m.station_id IS NULL
-  ON CONFLICT (line_id, place_id) DO NOTHING
-  RETURNING id, line_id, place_id
-)
-UPDATE n02_match m SET station_id = c.id
-  FROM created c JOIN n02_group g ON g.place_id = c.place_id
- WHERE m.station_id IS NULL AND m.line_id = c.line_id AND m.group_code = g.group_code;
+-- 結べなかった N02 の駅は、計算の中の駅として足す。同じ駅の場所・同じ路線に名前の違う駅があっても（まとまりの一部の路線
+-- だけ名前が変わった駅）、新しい名前の駅として足す（DB V8）。名前の違う駅には結ばない（結ぶと古い名前が残り、駅の増減にも
+-- 出ない。PR #181 のレビュー）。古い名前の駅は古い版のグラフから指されたまま残る
+INSERT INTO reach.station (place_id, line_id, name, geom)
+SELECT DISTINCT ON (g.place_id, m.line_id, m.station_name) g.place_id, m.line_id, m.station_name, m.geom4326::geography
+  FROM n02_match m JOIN n02_group g USING (group_code)
+ WHERE m.station_id IS NULL
+ ORDER BY g.place_id, m.line_id, m.station_name, m.n02_id
+ON CONFLICT (line_id, place_id, name) DO NOTHING;
 UPDATE n02_match m SET station_id = s.id
   FROM n02_group g JOIN reach.station s ON s.place_id = g.place_id
- WHERE m.station_id IS NULL AND m.group_code = g.group_code AND s.line_id = m.line_id;
+ WHERE m.station_id IS NULL AND m.group_code = g.group_code AND s.line_id = m.line_id AND s.name = m.station_name;
 
 INSERT INTO reach.station_source (station_id, dataset_year, station_code, group_code)
 SELECT DISTINCT ON (station_id) station_id, current_setting('reach.n02_year')::smallint, station_code, group_code
