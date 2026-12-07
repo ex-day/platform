@@ -162,15 +162,13 @@ SELECT component FROM walk_component c WHERE NOT EXISTS (SELECT 1 FROM small_isl
 GROUP BY component ORDER BY count(*) DESC LIMIT 1;
 CREATE TEMP TABLE walk_report AS
 SELECT 'station_unsnapped' AS item, count(*)::int AS n,
-       (SELECT string_agg(name, '・' ORDER BY name) FROM (
-          SELECT DISTINCT s.name FROM reach.station s
-           WHERE EXISTS (SELECT 1 FROM reach.station_node sn
-                          WHERE sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint)
-             AND NOT EXISTS (SELECT 1 FROM station_snap x WHERE x.place_id = s.place_id) LIMIT 20) x) AS examples
+       -- 結べなかった駅の場所の名前を全部（reach_build.py が1件1行で出す。ログの方針、PR #181 のレビュー）
+       array_agg(p.name ORDER BY p.name COLLATE "C", p.id) AS examples
   FROM (SELECT DISTINCT s.place_id FROM reach.station s
          WHERE EXISTS (SELECT 1 FROM reach.station_node sn
                         WHERE sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint)
            AND NOT EXISTS (SELECT 1 FROM station_snap x WHERE x.place_id = s.place_id)) u
+  LEFT JOIN place p ON p.id = u.place_id
 UNION ALL
 SELECT 'station_off_main', count(*)::int, NULL FROM station_snap s JOIN walk_component c ON c.node_id = s.node_id
  WHERE c.component <> (SELECT component FROM walk_main)

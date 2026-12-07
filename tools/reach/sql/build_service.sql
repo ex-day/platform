@@ -116,6 +116,9 @@ SELECT st.service_id, st.place_id, min(st.station_id) AS station_id,
   FROM svc_stop st JOIN reach.station s ON s.place_id = st.place_id
   JOIN reach.line l ON l.id = s.line_id
   JOIN svc ON svc.service_id = st.service_id AND l.id = ANY (svc.line_ids)
+ -- この版のグラフにある駅だけ（名前が変わる前の古い駅は、同じ駅の場所・同じ路線でも使わない。DB V8）
+ WHERE EXISTS (SELECT 1 FROM reach.station_node sn
+                WHERE sn.station_id = s.id AND sn.build_id = current_setting('reach.build_id')::bigint)
  GROUP BY st.service_id, st.place_id;
 ALTER TABLE svc_node ADD COLUMN node_id bigint;
 WITH ins AS (

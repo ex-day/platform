@@ -96,6 +96,19 @@ docker compose exec -T db psql -U exday exday -v ON_ERROR_STOP=1 < db/check/v7_c
 
 まとまりを作る計算（主の選び方・乗換の辺）は `tools/reach/sql/build_station_group.sql` にあり、`tools/reach/tests/` の小さなグラフで確かめる（`SampleDataIntegrationTest`）。
 
+## v8_checks.sql
+
+DB V8（駅の場所の中の同じ路線に、名前の違う計算の中の駅を持てる。F06「データの形」1、#163・PR #181 のレビュー）を確かめる。流し方は v3_checks.sql と同じ。
+
+```bash
+docker compose exec -T db psql -U exday exday -v ON_ERROR_STOP=1 < db/check/v8_checks.sql
+```
+
+1. 同じ駅の場所・同じ路線でも、名前が違えば別の駅として足せる
+2. 同じ駅の場所・同じ路線・同じ名前の駅は1つだけ
+
+N02 の更新で名前が変わった駅を足す計算は `tools/reach/sql/build_rail.sql`、駅の増減は `tools/reach/sql/station_changes.sql` にあり、`tools/reach/tests/rail_rename_*.sql` の小さなデータで確かめる（`SampleDataIntegrationTest`）。
+
 ## 同時の更新（2つの接続で確かめる）
 
 ### 企画そのものの会話を2人が同時に作る

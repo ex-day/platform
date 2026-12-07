@@ -123,6 +123,19 @@ class SampleDataIntegrationTest {
         runCheck("check/v7_checks.sql");
     }
 
+    @Test
+    void 名前の違う駅を同じ駅の場所と路線に持てる確認が通る() throws Exception {
+        runCheck("check/v8_checks.sql");
+    }
+
+    /** N02 の更新で、駅のまとまりの一部の路線だけ名前が変わっても、新しい名前の駅になり、駅の増減に出る（PR #181 のレビュー）。 */
+    @Test
+    void 版を作り直すと名前の変わった駅が新しい駅になり駅の増減に出る() throws Exception {
+        runScripts(REACH_DIR.resolve("tests/rail_rename_year1.sql"), REACH_DIR.resolve("sql/build_rail.sql"),
+                REACH_DIR.resolve("tests/rail_rename_year2.sql"), REACH_DIR.resolve("sql/build_rail.sql"),
+                REACH_DIR.resolve("sql/station_changes.sql"), REACH_DIR.resolve("tests/rail_rename_assert.sql"));
+    }
+
     /** リポジトリの tools/reach/。版を作る SQL（build_service.sql）を、小さなグラフで流して確かめる（PR #173 のレビュー）。 */
     private static final Path REACH_DIR = DB_DIR.resolveSibling("tools").resolve("reach");
 
