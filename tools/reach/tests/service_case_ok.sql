@@ -27,5 +27,6 @@ INSERT INTO svc_def_point VALUES
 -- s-express の T3 は B線の駅で探す（停車駅に路線を書く。駅で見せる名前も B線になる）
 INSERT INTO svc_def_point VALUES ('s-express', 2, 'T3', true, NULL, 'テスト鉄道', 'B線');
 INSERT INTO svc_replace VALUES ('テスト鉄道', 'A線');
-INSERT INTO svc_junction VALUES (1, 'テスト鉄道', 'J線', 'テスト鉄道', 'L線', 'T7', 1),
+-- J線・L線は、路線の id の順（J線が小さい）と逆に書く（つなぎ目の一覧で、書いたつなぎ目が候補にも出ないことを確かめるため）
+INSERT INTO svc_junction VALUES (1, 'テスト鉄道', 'L線', 'テスト鉄道', 'J線', 'T7', 1),
                                 (2, 'テスト鉄道', 'N線', 'テスト鉄道', 'N線', 'T8', 20);

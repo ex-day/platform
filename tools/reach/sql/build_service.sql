@@ -193,7 +193,10 @@ WITH pair AS (
   UNION ALL
   -- 書いていない候補：同じ位置にある路線の違う点の組で、駅の点でなく、どれかの系統が両方の路線を通るもの
   SELECT 'unlisted', c.source, c.target, c.line_a, c.line_b FROM len_junction_candidate c
-   WHERE NOT EXISTS (SELECT 1 FROM len_junction x WHERE x.source = c.source AND x.target = c.target)
+   -- 向きを区別しない（候補は路線の id の小さい方が source、書いたつなぎ目は定義に書いた順。路線の id の順は DB ごとに違い、
+   -- 書いたつなぎ目が候補にも出ていた。#163 の N02-24 → N02-25 の更新の確かめで見つけた）
+   WHERE NOT EXISTS (SELECT 1 FROM len_junction x
+                      WHERE (x.source = c.source AND x.target = c.target) OR (x.source = c.target AND x.target = c.source))
      AND NOT EXISTS (SELECT 1 FROM reach.station_node sn WHERE sn.node_id IN (c.source, c.target))
      AND EXISTS (SELECT 1 FROM svc WHERE c.line_a = ANY (svc.line_ids) AND c.line_b = ANY (svc.line_ids)))
 SELECT p.state,
