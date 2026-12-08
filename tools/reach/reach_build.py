@@ -4,6 +4,7 @@
   python reach_build.py build --version <版> --n02 <N02 の UTF-8 フォルダ> --n02-year <年度> --osm <歩ける道の .osm.pbf> [--bbox 西 南 東 北]
   python reach_build.py activate --version <版>
   python reach_build.py list
+  python reach_build.py prune [--apply]
 
   例：python reach_build.py build --version 2026-11-19.1 --n02 ~/Downloads/N02-25_GML/UTF-8 --n02-year 2025 \\
         --osm ~/Downloads/kanto-261119-5339-highway.osm.pbf --bbox 139 35.3333 140 36
@@ -19,6 +20,10 @@
   分かれている駅をまとめ、駅の場所どうしに乗換の辺を足す（build_station_group.sql。F06「データの形」1、#163。DB V7）
 - activate：READY（または前に使っていた RETIRED）の版を ACTIVE にし、それまでの ACTIVE を RETIRED にする（1つのトランザクション）。
   切り戻しは、前の版を activate する
+- prune：古い版を片付ける。使っている版（ACTIVE）と切り戻し先の1つ（直前まで使っていた RETIRED）、作っている途中・
+  次に使う版を残し、それより前の RETIRED・一度も使わなかった READY・FAILED を消す（prune_builds.sql。2026-12-09 の人の
+  判断、#163）。既定は消す版を出すだけで、--apply で消し、歩きのグラフの表を VACUUM する。N02 の更新で切り替えたあとの
+  確かめが済んでから流す
 - OSM の .osm.pbf は、highway の道を切り出したもの（ex-day/poc reach/osmwalk/extract_highway.py）。小さな島を除いた歩きの
   グラフと駅の点は、版に残す（DB V5）。登録した場所の分だけ歩きを作り直すため（API の処理が reach.refresh_place_walk を呼ぶ）
 - 版の行を足すときに、場所の変更と同じ鍵（reach.build_lock_key()）を排他で取る。版の行より前に確定した場所の変更はこの処理が
@@ -493,6 +498,48 @@ def list_builds(args) -> None:
                   f"使い始めた {activated:%Y-%m-%d %H:%M}" if activated else f"{version}\t{status}\t作った {created:%Y-%m-%d %H:%M}")
 
 
+PRUNE_LABELS = (("keep_active", "残す（使っている版）"), ("keep_rollback", "残す（切り戻し先）"),
+                ("keep_next", "残す（次に使う版）"), ("keep_building", "残す（作っている途中）"),
+                ("keep_no_active", "残す（使っている版がない）"), ("delete", "消す"))
+
+
+def prune(args) -> None:
+    """古い版を片付ける（prune_builds.sql。2026-12-09 の人の判断、#163）。既定は一覧を出すだけで、--apply で消す。"""
+    with psycopg.connect(DSN) as conn:
+        if conn.execute("SELECT 1 FROM reach.build WHERE status = 'ACTIVE'").fetchone() is None:
+            sys.exit("使っている版（ACTIVE）がないので片付けない")
+        conn.execute((SQL_DIR / "prune_builds.sql").read_text(encoding="utf-8"))
+        rows = conn.execute("SELECT action, version, status, created_at, activated_at FROM prune_plan ORDER BY id").fetchall()
+    items = [(label, version, status, f"作った {created:%Y-%m-%d %H:%M}",
+              f"使い始めた {activated:%Y-%m-%d %H:%M}" if activated else "使っていない")
+             for action, label in PRUNE_LABELS for a, version, status, created, activated in rows if a == action]
+    log_items("古い版の片付け", [(label, sum(1 for r in rows if r[0] == action)) for action, label in PRUNE_LABELS], items)
+    targets = [version for action, version, *_ in rows if action == "delete"]
+    if not targets:
+        return
+    if not args.apply:
+        log("古い版の片付け：消していない（消すときは --apply を付ける）")
+        return
+    # 版ごとに1つのトランザクションで消す（版の行を消すと、グラフ・駅の点・歩き・待ち行列も消える。ON DELETE CASCADE）。
+    # 消す直前に、状態が変わっていないか（その間に activate されていないか）を確かめる
+    with psycopg.connect(DSN) as conn:
+        for version in targets:
+            started = time.monotonic()
+            with conn.transaction():
+                row = conn.execute("SELECT status FROM reach.build WHERE version = %s FOR UPDATE", (version,)).fetchone()
+                if row is None or row[0] not in ("RETIRED", "READY", "FAILED"):
+                    log(f"古い版の片付け：{version} は {row[0] if row else 'ない'} になったので消さない")
+                    continue
+                conn.execute("DELETE FROM reach.build WHERE version = %s", (version,))
+            log(f"古い版の片付け：{version} を消した（{time.monotonic() - started:.0f} 秒）")
+    # 消した行の場所を次の版で使えるようにする（ファイルは小さくならない。版を作るたびに増え続けないようにするため）
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        started = time.monotonic()
+        conn.execute("VACUUM (ANALYZE) reach.walk_edge, reach.walk_node, reach.walk_station, reach.edge, reach.node, "
+                     "reach.station_node, reach.place_walk, reach.build_access, reach.place_walk_job")
+        log(f"古い版の片付け：VACUUM した（{time.monotonic() - started:.0f} 秒）")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -511,6 +558,9 @@ def main() -> None:
     a.add_argument("--version", required=True)
     a.set_defaults(func=activate)
     sub.add_parser("list").set_defaults(func=list_builds)
+    pr = sub.add_parser("prune", help="古い版を片付ける（既定は消す版を出すだけ。--apply で消す）")
+    pr.add_argument("--apply", action="store_true", help="消す（付けないときは一覧を出すだけ）")
+    pr.set_defaults(func=prune)
     args = parser.parse_args()
     args.func(args)
 
