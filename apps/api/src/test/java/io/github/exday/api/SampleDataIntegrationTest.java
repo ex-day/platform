@@ -128,6 +128,15 @@ class SampleDataIntegrationTest {
         runCheck("check/v8_checks.sql");
     }
 
+    /** 古い版の片付け：使っている版・切り戻し先の1つ・次に使う版・作っている途中を残し、ほかを消す（2026-12-09 の人の判断、#163）。 */
+    @Test
+    void 古い版の片付けが使っている版と切り戻し先の1つを残しほかを消す() throws Exception {
+        Path prune = REACH_DIR.resolve("sql/prune_builds.sql");
+        runScripts(REACH_DIR.resolve("tests/prune_case.sql"), prune, REACH_DIR.resolve("tests/prune_case_assert.sql"),
+                prune, REACH_DIR.resolve("tests/prune_case_rollback_assert.sql"),
+                prune, REACH_DIR.resolve("tests/prune_case_no_active_assert.sql"));
+    }
+
     /** N02 の更新で、駅のまとまりの一部の路線だけ名前が変わっても、新しい名前の駅になり、駅の増減に出る（PR #181 のレビュー）。 */
     @Test
     void 版を作り直すと名前の変わった駅が新しい駅になり駅の増減に出る() throws Exception {
