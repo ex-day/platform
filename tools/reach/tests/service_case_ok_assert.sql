@@ -39,6 +39,9 @@ SELECT pg_temp.t_expect('通過地点のある停車駅の間：s-via の T1 →
 SELECT pg_temp.t_expect('駅でない地点で路線が変わる：s-junction の T5 → T7 は J線と L線をつないで 2km',
     (SELECT abs(e.length_m - 2000) < 1e-6 FROM reach.edge e JOIN reach.build_service bs ON bs.id = e.service_id
       WHERE bs.service_key = 's-junction'));
+SELECT pg_temp.t_expect('つなぎ目の一覧：J線・L線のつなぎ目は「使う」だけで、「書いていない候補」に出ない（路線の id の順と逆に書いても）',
+    (SELECT count(*) FILTER (WHERE state = 'used') = 1 AND count(*) FILTER (WHERE state = 'unlisted') = 0
+       FROM junction_report WHERE lines IN ('テスト鉄道 J線・テスト鉄道 L線', 'テスト鉄道 L線・テスト鉄道 J線')));
 SELECT pg_temp.t_expect('駅ごとの路線の名前で見せる系統：s-express は T1 で「A線」、T3（B線の駅と書いた）・T4 で「B線」（停車駅の路線の名前）',
     (SELECT string_agg(s.name || '=' || st.display_name, ',' ORDER BY st.seq)
        FROM reach.build_service_stop st JOIN reach.build_service bs ON bs.id = st.build_service_id

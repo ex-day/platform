@@ -150,12 +150,15 @@ SELECT current_setting('reach.build_id')::bigint, 'RIDE', se.line_id, se.source,
        se.length_m / 1000.0 / l.speed_kmh * 60, se.length_m / 1000.0 / l.speed_kmh * 60
 FROM section_edge se JOIN reach.line l ON l.id = se.line_id;
 
--- 駅のホームの点：N02 の駅の線は、同じ路線の区間の1つと同じ形をしている。その区間の両端
+-- 駅のホームの点：N02 の駅の線は、同じ路線の区間の1つと同じ形をしている。その区間の両端。
+-- 座標に細かい揺れがある（N02-24 の JR 中央線の飯田橋は 139.7437000000001 と 139.7437）ので、点と同じく丸めてから比べる
+-- （丸めないと駅がグラフに結び付かず、系統の停車駅がないとして版を作るのが止まる。#163 の N02-24 → N02-25 の更新の確かめ）
 INSERT INTO reach.station_node (build_id, station_id, node_id)
 SELECT DISTINCT current_setting('reach.build_id')::bigint, m.station_id, x.node_id
 FROM n02_match m
 JOIN n02_station n ON n.id = m.n02_id
-JOIN section_edge se ON se.line_id = m.line_id AND ST_Equals(se.geom, n.geom)
+JOIN section_edge se ON se.line_id = m.line_id
+ AND ST_Equals(ST_SnapToGrid(se.geom, 0.0000001), ST_SnapToGrid(n.geom, 0.0000001))
 CROSS JOIN LATERAL (VALUES (se.source), (se.target)) AS x (node_id)
 WHERE m.station_id IS NOT NULL;
 

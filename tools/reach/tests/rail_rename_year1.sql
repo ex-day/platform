@@ -30,7 +30,9 @@ INSERT INTO t_rail_station VALUES
   ('Y3', 'Y線', 'ハ', 'RN-Y3', 'G3', 'LINESTRING(141.1205 38.119, 141.1205 38.120)');
 
 INSERT INTO n02_station (rail_class, operator_type, line_name, operator, station_name, station_code, group_code, geom)
-SELECT '11', '4', line, 'テスト改名鉄道', name, code, grp, ST_GeomFromText(wkt, 6668) FROM t_rail_station;
+-- イの駅の線だけ、座標に細かい揺れを入れる（区間とは 1e-13 度ずれる。N02-24 の飯田橋と同じ。build_rail.sql は丸めて比べる）
+SELECT '11', '4', line, 'テスト改名鉄道', name, code, grp,
+       ST_GeomFromText(replace(wkt, '141.100 38.100', '141.1000000000001 38.100'), 6668) FROM t_rail_station;
 INSERT INTO n02_section (rail_class, operator_type, line_name, operator, geom)
 SELECT '11', '4', line, 'テスト改名鉄道', ST_GeomFromText(wkt, 6668) FROM t_rail_station
 UNION ALL SELECT '11', '4', 'X線', 'テスト改名鉄道', ST_GeomFromText('LINESTRING(141.101 38.100, 141.119 38.100)', 6668)
